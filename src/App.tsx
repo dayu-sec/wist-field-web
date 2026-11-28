@@ -13,6 +13,7 @@ import { TokenGate } from './components/TokenGate'
 import { clearTenant, getTenant } from './tenant'
 import { EvidenceDetailPage } from './pages/EvidenceDetailPage'
 import { EvidencePage } from './pages/EvidencePage'
+import { FlowsPage } from './pages/FlowsPage'
 import { HealthPage } from './pages/HealthPage'
 import { OverviewPage } from './pages/Overview'
 import { PlaceholderPage } from './pages/PlaceholderPage'
@@ -30,6 +31,7 @@ const TABS: Tab[] = [
   'evidence',
   'topology',
   'network',
+  'flows',
   'metrics',
   'health',
   'devices',
@@ -310,6 +312,8 @@ export default function App() {
       ) : null}
 
       {route.tab === 'metrics' ? <MetricsPage /> : null}
+
+      {route.tab === 'flows' ? <FlowsPage /> : null}
 
       {route.tab === 'ingest' ? (
         <IngestPage

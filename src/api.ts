@@ -276,6 +276,93 @@ export function contentUrl(id: string): string {
   return withTenant(`/api/evidence/${encodeURIComponent(id)}/content`)
 }
 
+// ── 主机流记录（`wist.host_flow/v1`） ─────────────────────────────────────────
+//
+// 只读：写在数据面直投（wparse → 证据服务的 `/internal/flows`），浏览器只看结果。
+// `direction` 是**相对主机**的（外发 out / 入站 in），不是相对对端。
+
+export interface FlowRow {
+  host_id: string
+  host_name: string | null
+  /** 唯一键的一部分：同一五元组在两块网卡上就是两行。 */
+  ifname: string
+  direction: string
+  protocol: string
+  srcaddr: string
+  srcport: string
+  dstaddr: string
+  dstport: string
+  /** 仅 ICMP / ICMPv6：type / code。 */
+  icmp_type: string | null
+  icmp_code: string | null
+  /** 窗口起点（UTC，RFC3339）。窗口是半开区间 `[window_start, window_start + window_seconds)`。 */
+  window_start: string
+  window_seconds: number
+  packets: number
+  bytes: number
+  /** 窗口在采集侧被截断（计数偏低，不是精确值）。 */
+  truncated: boolean
+  /** 本窗口只覆盖了一部分（进程启动 / 读表竞态），`partial_reason` 说原因。 */
+  partial: boolean
+  partial_reason: string | null
+}
+
+export interface FlowListPage {
+  rows: FlowRow[]
+  next_cursor: string | null
+}
+
+/** 「谁连过这个地址」：入站看 `srcaddr`、出站看 `dstaddr`，按主机汇总。 */
+export interface FlowPeerRow {
+  host_id: string
+  host_name: string | null
+  flows_in: number
+  bytes_in: number
+  flows_out: number
+  bytes_out: number
+}
+
+export interface FlowQuery {
+  hostId?: string
+  /** 对端地址：源 / 宿任一侧命中。 */
+  peer?: string
+  direction?: '' | 'in' | 'out'
+  /** `1` / `6` / `17` / `58`。 */
+  protocol?: string
+  since?: string
+  until?: string
+  limit?: number
+  cursor?: string | null
+}
+
+function flowParams(query: FlowQuery): string {
+  const params = new URLSearchParams()
+  if (query.hostId) params.set('host_id', query.hostId)
+  if (query.peer) params.set('peer', query.peer)
+  if (query.direction) params.set('direction', query.direction)
+  if (query.protocol) params.set('protocol', query.protocol)
+  if (query.since) params.set('since', query.since)
+  if (query.until) params.set('until', query.until)
+  if (query.limit) params.set('limit', String(query.limit))
+  if (query.cursor) params.set('cursor', query.cursor)
+  return params.size > 0 ? `?${params.toString()}` : ''
+}
+
+export function listFlows(query: FlowQuery = {}): Promise<FlowListPage> {
+  return request<FlowListPage>(`/api/flows${flowParams(query)}`)
+}
+
+export function listFlowPeers(query: {
+  addr: string
+  since?: string
+  until?: string
+}): Promise<{ hosts: FlowPeerRow[] }> {
+  const params = new URLSearchParams({ addr: query.addr })
+  if (query.since) params.set('since', query.since)
+  if (query.until) params.set('until', query.until)
+  return request<{ hosts: FlowPeerRow[] }>(`/api/flows/peers?${params.toString()}`)
+}
+
 export interface IntegrationInfo {
   evidence: {
     write_url: string
