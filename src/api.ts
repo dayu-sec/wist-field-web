@@ -396,6 +396,8 @@ export interface IntegrationInfo {
     customer: string
     record: Record<string, unknown>[]
     limits: { records_per_request: number; body_bytes_per_request: number }
+    /** 页面生成 sink 片段用的建议批量（BFF 给，前端不自己写死）。 */
+    suggested_batch_size: number
     /** 站点侧复用的连接器 id（复用证据的，不另建）。 */
     connector: string
   } | null

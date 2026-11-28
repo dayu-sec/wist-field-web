@@ -129,7 +129,7 @@ endpoint = "${endpoint}"`
  * **复用一个连接器**：`connect` 指向证据的连接器，只覆盖 `endpoint` 与 `batch_size`；
  * 不为流记录另建 `wist-field-flows`（能力相同，另建只会多一份漂移面）。
  */
-function flowsSinkGroup(endpoint: string, connector: string): string {
+function flowsSinkGroup(endpoint: string, connector: string, batchSize: number): string {
   return `# 加在站点 infra 仓的 agent_flows 分组里（产品种子只带 file_json_sink）
 [[sink_group.sinks]]
 name = "field-flows"
@@ -139,7 +139,7 @@ tags = ["sink:field"]
 
 [sink_group.sinks.params]
 endpoint = "${endpoint}"
-batch_size = 64`
+batch_size = ${batchSize}`
 }
 
 function FailureCard({ dedupe }: { dedupe: string }) {
@@ -257,7 +257,7 @@ function FlowsPanel({ flows }: { flows?: IntegrationInfo['flows'] }) {
         <CodeBlock
           label="topology/sinks/business.d/agent_flows.toml"
           hint="复用证据连接器，只覆盖 endpoint 与 batch_size"
-          code={flowsSinkGroup(flows.write_url, flows.connector)}
+          code={flowsSinkGroup(flows.write_url, flows.connector, flows.suggested_batch_size)}
         />
         <CodeBlock
           label="请求体（两字段数组）"
