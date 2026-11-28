@@ -3,15 +3,16 @@ import { ApiError, getIntegration, type IntegrationInfo } from '../api'
 import { Badge, Block, Card, ErrorBanner, Field, InfoBanner, Mono, PageShell } from '../components/ui'
 
 /**
- * 数据面入湖的**三条独立通道**：证据 / 资产拓扑（atlas）/ 运行指标。
+ * 数据面入湖的**四条独立通道**：证据 / 主机流量 / 资产拓扑（atlas）/ 运行指标。
  *
- * 三者各有各的端点与信封（证据三字段、atlas 两字段、指标走 VM 的 JSON line），
- * 所以按 tab 分开，而不是堆在同一页里让人自己挑哪段配置是自己的。
+ * 各自端点与信封不同（证据三字段、流量两字段 `cust_id`+`body`、atlas 两字段、
+ * 指标走 VM 的 JSON line），所以按 tab 分开，而不是堆在同一页里让人自己挑。
  */
-export type IngestChannel = 'evidence' | 'atlas' | 'metrics'
+export type IngestChannel = 'evidence' | 'flows' | 'atlas' | 'metrics'
 
 const CHANNELS: { id: IngestChannel; label: string; hint: string }[] = [
   { id: 'evidence', label: '证据', hint: 'cust_id / cmd_id / content' },
+  { id: 'flows', label: '主机流量', hint: 'cust_id / body（五元组窗口）' },
   { id: 'atlas', label: 'Atlas', hint: 'cust_id / content（资产快照）' },
   { id: 'metrics', label: '运行指标', hint: 'VictoriaMetrics 计数' },
 ]
@@ -122,6 +123,25 @@ tags = ["sink:vmetrics"]
 endpoint = "${endpoint}"`
 }
 
+/**
+ * 主机流记录的 sink 分组（站点 infra 仓里加）。
+ *
+ * **复用一个连接器**：`connect` 指向证据的连接器，只覆盖 `endpoint` 与 `batch_size`；
+ * 不为流记录另建 `wist-field-flows`（能力相同，另建只会多一份漂移面）。
+ */
+function flowsSinkGroup(endpoint: string, connector: string): string {
+  return `# 加在站点 infra 仓的 agent_flows 分组里（产品种子只带 file_json_sink）
+[[sink_group.sinks]]
+name = "field-flows"
+connect = "${connector}"
+drop_when_error = true
+tags = ["sink:field"]
+
+[sink_group.sinks.params]
+endpoint = "${endpoint}"
+batch_size = 64`
+}
+
 function FailureCard({ dedupe }: { dedupe: string }) {
   return (
     <Card title="失败与重试" subtitle="别把它当“必达”">
@@ -181,6 +201,84 @@ function EvidencePanel({ info }: { info: IntegrationInfo }) {
       </div>
 
       <FailureCard dedupe="同 cust_id + cmd_id 同内容回 200 + 同一个 artifact_id。" />
+    </>
+  )
+}
+
+function FlowsPanel({ flows }: { flows?: IntegrationInfo['flows'] }) {
+  if (!flows) {
+    return (
+      <InfoBanner>
+        BFF 没返回 <Mono>flows</Mono> 段（老版本 field-api）。升级到 0.8.1+ 后，
+        这里会给出数据面直投 <Mono>/internal/flows</Mono> 的地址与可复制配置。
+      </InfoBanner>
+    )
+  }
+
+  return (
+    <>
+      <Card
+        title="写端点"
+        subtitle="主机流记录（五元组窗口）直投的地址；与证据同一写端口、不同路径"
+        aside={<Badge tone="blue">POST</Badge>}
+      >
+        <div className="kv">
+          <Field label="地址">
+            <Mono>{flows.write_url}</Mono>
+          </Field>
+          <Field label="认证">
+            无（<Mono>auth = "none"</Mono>，内网可信）；将来换成 HTTPS 双向认证
+          </Field>
+          <Field label="两字段">
+            <Mono>cust_id</Mono> / <Mono>body</Mono>
+            <span className="muted">
+              （`body` 是 <Mono>wist.host_flow/v1</Mono> 的 JSON 文本；直接给对象也接受）
+            </span>
+          </Field>
+          <Field label="幂等键">
+            11 段业务键 + 窗口起点
+            <span className="muted">（同一窗口重发是覆盖，不累加）</span>
+          </Field>
+          <Field label="上限">
+            单次 {flows.limits.records_per_request} 条 /{' '}
+            {Math.round(flows.limits.body_bytes_per_request / 1024 / 1024)} MB
+            <span className="muted">（超了整批 400，不截断）</span>
+          </Field>
+        </div>
+      </Card>
+
+      <InfoBanner>
+        采集口径：<strong>只保留一端是公网地址的连接</strong>（入站 / 出站都算），
+        内网东西向在聚合前丢弃 —— 主机持续零记录是正常结果，不是采集故障。
+        客户归属由 OML 的 <Mono>cust_id = read(tenant_id)</Mono> 带出来，不要在网关补字段。
+      </InfoBanner>
+
+      <div className="stack">
+        <CodeBlock
+          label="topology/sinks/business.d/agent_flows.toml"
+          hint="复用证据连接器，只覆盖 endpoint 与 batch_size"
+          code={flowsSinkGroup(flows.write_url, flows.connector)}
+        />
+        <CodeBlock
+          label="请求体（两字段数组）"
+          hint="body 给 JSON 文本；一拍的条数与 body 上限见上面「上限」"
+          code={JSON.stringify(flows.record, null, 2)}
+        />
+      </div>
+
+      <Card title="失败与重试" subtitle="别把它当成“必达”">
+        <ul className="bullets">
+          <li>
+            <Mono>drop_when_error = true</Mono>：流记录**不重发**（窗口事实，agentd 已经发完），
+            rescue 堆起来没有意义。
+          </li>
+          <li>
+            同分组里的 <Mono>file_json_sink</Mono>（<Mono>agent-flows.jsonl</Mono>）就是底账 ——
+            丢的批次可以从那里补投。
+          </li>
+          <li>同一窗口重发是安全的：按 11 段业务键 + 窗口起点 upsert，覆盖不累加。</li>
+        </ul>
+      </Card>
     </>
   )
 }
@@ -342,7 +440,7 @@ export function IngestPage({
   return (
     <PageShell
       title="数据面接入"
-      summary="三条通道各自独立：证据（三字段）、Atlas（资产快照，两字段）、运行指标（VM 计数）。各看各的端点与可复制配置。"
+      summary="四条通道各自独立：证据（三字段）、主机流量（两字段）、Atlas（资产快照，两字段）、运行指标（VM 计数）。各看各的端点与可复制配置。"
     >
       <Block wide>
         <div className="stack">
@@ -371,6 +469,7 @@ export function IngestPage({
               aria-label={CHANNELS.find((channel) => channel.id === active)?.label}
             >
               {active === 'evidence' ? <EvidencePanel info={info} /> : null}
+              {active === 'flows' ? <FlowsPanel flows={info.flows} /> : null}
               {active === 'atlas' ? <AtlasPanel info={info} /> : null}
               {active === 'metrics' ? <MetricsPanel metrics={info.metrics} /> : null}
             </div>

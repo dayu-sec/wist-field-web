@@ -386,6 +386,20 @@ export interface IntegrationInfo {
     record: Record<string, unknown>
   } | null
   /**
+   * 主机流记录写端点：与证据**同一写端口、不同路径**（`/internal/flows`）。
+   * 两字段：`cust_id` / `body`（`wist.host_flow/v1` 的 JSON 文本）。
+   * 老 BFF 不返回这个键时为 `undefined`。
+   */
+  flows?: {
+    write_url: string
+    auth: string
+    customer: string
+    record: Record<string, unknown>[]
+    limits: { records_per_request: number; body_bytes_per_request: number }
+    /** 站点侧复用的连接器 id（复用证据的，不另建）。 */
+    connector: string
+  } | null
+  /**
    * 运行指标写端点（**数据面视角**）。
    * BFF 没配 `[metrics] write_url` 时为 `null` —— 不编造占位地址。
    */
