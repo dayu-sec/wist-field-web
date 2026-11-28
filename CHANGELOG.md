@@ -8,6 +8,8 @@
   （只覆盖 `endpoint` 与 `batch_size`，`drop_when_error = true`）。
 - 说明写清：只采一端是公网的连接；`agent-flows.jsonl` 是底账，能补投。
 - 老 BFF 不返回 `flows` 时，该 tab 显示升级提示（不报错）。
+- 「接口可用性 → 探活结果」多一行**流量读取**（BFF → 证据 `/internal/flows?limit=1`，
+  空结果是 200：只采一端公网的连接，零记录不是故障）。
 
 ## 0.3.0 · 2026-11-28
 

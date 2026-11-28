@@ -80,6 +80,7 @@ function interfaceAddress(item: InterfaceState): string | null {
   if (!item.url) return null
   switch (item.id) {
     case 'evidence_read':
+    case 'flows_read':
       // 探活多带一个 `?limit=1`，接口地址是去掉查询的那一段。
       return item.url.split('?')[0]
     case 'evidence_write':
