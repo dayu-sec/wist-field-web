@@ -26,6 +26,10 @@ function windowSeconds(id: WindowId): number {
   return WINDOWS.find((item) => item.id === id)?.seconds ?? 900
 }
 
+function windowLabel(id: WindowId): string {
+  return WINDOWS.find((item) => item.id === id)?.label ?? '最近 15 分钟'
+}
+
 function endpoint(address: string, port: string): string {
   return port && port !== '0' ? `${address}:${port}` : address
 }
@@ -82,6 +86,7 @@ export function LiveFlowsPage() {
 
   const hostCount = rows ? new Set(rows.map((row) => row.host_id)).size : 0
   const newest = rows && rows.length > 0 ? rows[0].window_start : null
+  const busy = loading && rows === null
 
   return (
     <PageShell
@@ -97,13 +102,42 @@ export function LiveFlowsPage() {
         <div className="stack">
           <InfoBanner>
             口径与「主机流量」页一致：<strong>只保留一端是公网地址的连接</strong>，内网东西向在聚合前丢弃。
-            这里不筛选主机，按窗口起点倒序展示最近 {WINDOWS.find((item) => item.id === windowId)?.label} 的记录。
           </InfoBanner>
 
-          <Card
-            title="时间窗"
-            subtitle="切换后立即重新查询；自动刷新每 10 秒一次。"
-          >
+          <div className="metrics">
+            <div className="metric">
+              <span className="metric__label">本窗口记录</span>
+              <span className="metric__value">
+                {rows ? rows.length : '—'}
+                <span className="metric__unit">条</span>
+              </span>
+              <span className="metric__hint">{windowLabel(windowId)}，按窗口起点倒序最多 500 条</span>
+            </div>
+            <div className="metric">
+              <span className="metric__label">有流量的主机</span>
+              <span className="metric__value">
+                {rows ? hostCount : '—'}
+                <span className="metric__unit">台</span>
+              </span>
+              <span className="metric__hint">按 host_id 去重</span>
+            </div>
+            <div className="metric">
+              <span className="metric__label">最新一条</span>
+              <span className="metric__value metric__value--small">
+                {newest ? formatDateTime(newest) : '—'}
+              </span>
+              <span className="metric__hint">窗口起点（本地时间）</span>
+            </div>
+            <div className="metric">
+              <span className="metric__label">最近刷新</span>
+              <span className="metric__value metric__value--small">
+                {lastLoadedAt ? formatDateTime(lastLoadedAt.toISOString()) : '—'}
+              </span>
+              <span className="metric__hint">{auto ? '每 10 秒自动刷新' : '自动刷新已关闭'}</span>
+            </div>
+          </div>
+
+          <Card title="流量记录" subtitle="切换窗口会立即重新查询；自动刷新只影响定时拉取。">
             <div className="filter-bar">
               <label className="filter-field">
                 <span className="field__label">窗口</span>
@@ -120,26 +154,13 @@ export function LiveFlowsPage() {
               </label>
               <div className="filter-field">
                 <span className="field__label">自动刷新</span>
-                <label className="mono">
-                  <input
-                    type="checkbox"
-                    checked={auto}
-                    onChange={(event) => setAuto(event.target.checked)}
-                  />{' '}
-                  每 10 秒
-                </label>
-              </div>
-              <div className="filter-field">
-                <span className="field__label">最近一次成功</span>
-                <span className="muted">
-                  {lastLoadedAt ? formatDateTime(lastLoadedAt.toISOString()) : '—'}
-                </span>
-              </div>
-              <div className="filter-field">
-                <span className="field__label">本窗口</span>
-                <span className="muted">
-                  {rows ? `${rows.length} 条 · ${hostCount} 台主机` : '—'}
-                </span>
+                <button
+                  type="button"
+                  className={`button ${auto ? 'button--primary' : 'button--ghost'}`}
+                  onClick={() => setAuto((value) => !value)}
+                >
+                  {auto ? '开启 · 每 10 秒' : '已关闭'}
+                </button>
               </div>
             </div>
 
@@ -153,7 +174,7 @@ export function LiveFlowsPage() {
               </ErrorBanner>
             ) : null}
 
-            {rows === null && !error ? <Empty title="正在加载…" hint="首次查询进行中。" /> : null}
+            {busy ? <Empty title="正在加载…" hint="首次查询进行中。" /> : null}
 
             {rows && rows.length === 0 ? (
               <Empty
