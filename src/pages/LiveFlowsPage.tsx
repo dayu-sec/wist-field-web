@@ -3,8 +3,10 @@ import { ApiError, listFlows, type FlowRow } from '../api'
 import { Badge, Block, Card, Empty, ErrorBanner, InfoBanner, PageShell } from '../components/ui'
 import { formatBytes, formatDateTime } from '../format'
 
-/** 实时视图：只读「最近一段时间的流记录」，每 10 秒自动刷新，不做条件筛选。 */
+/** 实时视图：只读「最近一段时间的流记录」，每 10 秒自动刷新。 */
 const REFRESH_MS = 10_000
+/** 排除 IP 输入后的防抖：等用户输完再查，避免每个字符一次请求。 */
+const EXCLUDE_DEBOUNCE_MS = 400
 
 const WINDOWS = [
   { id: '15m', label: '最近 15 分钟', seconds: 900 },
@@ -38,17 +40,36 @@ function errorText(err: unknown): string {
   return err instanceof ApiError ? `${err.message}（${err.code}）` : String(err)
 }
 
+function isIPv4(value: string): boolean {
+  const parts = value.split('.')
+  return (
+    parts.length === 4 &&
+    parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+  )
+}
+
+/** 只把看起来完整的 IP 交给服务端：输入过程中（如 `183.`）不触发 400。 */
+function parseExclude(raw: string): string[] {
+  return raw
+    .split(/[,\s]+/)
+    .map((item) => item.trim())
+    .filter((item) => Boolean(item) && (isIPv4(item) || item.includes(':')))
+}
+
 export function LiveFlowsPage() {
   const [windowId, setWindowId] = useState<WindowId>('15m')
   const [auto, setAuto] = useState(true)
+  const [excludeRaw, setExcludeRaw] = useState('')
   const [rows, setRows] = useState<FlowRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [lastLoadedAt, setLastLoadedAt] = useState<Date | null>(null)
 
-  // 定时器读最新的窗口选择，避免闭包拿到旧值。
+  // 定时器读最新的窗口 / 排除条件，避免闭包拿到旧值。
   const windowRef = useRef<WindowId>(windowId)
   windowRef.current = windowId
+  const excludeRef = useRef<string[]>([])
+  excludeRef.current = parseExclude(excludeRaw)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -56,10 +77,12 @@ export function LiveFlowsPage() {
     try {
       const now = new Date()
       const since = new Date(now.getTime() - windowSeconds(windowRef.current) * 1_000)
+      const exclude = excludeRef.current
       const page = await listFlows({
         since: since.toISOString(),
         until: now.toISOString(),
         limit: 500,
+        exclude: exclude.length > 0 ? exclude.join(',') : undefined,
       })
       setRows(page.rows)
       setLastLoadedAt(new Date())
@@ -70,10 +93,13 @@ export function LiveFlowsPage() {
     }
   }, [])
 
-  // 首次进入与切换窗口时立即查一次。
+  // 窗口或排除条件变化后查一次；首次进入也走这里。防抖避免逐字符请求。
   useEffect(() => {
-    void load()
-  }, [load, windowId])
+    const timer = window.setTimeout(() => {
+      void load()
+    }, EXCLUDE_DEBOUNCE_MS)
+    return () => window.clearTimeout(timer)
+  }, [load, windowId, excludeRaw])
 
   // 自动刷新：只由开关控制，窗口切换不重置定时器。
   useEffect(() => {
@@ -84,6 +110,7 @@ export function LiveFlowsPage() {
     return () => window.clearInterval(timer)
   }, [auto, load])
 
+  const excluded = excludeRef.current
   const hostCount = rows ? new Set(rows.map((row) => row.host_id)).size : 0
   const newest = rows && rows.length > 0 ? rows[0].window_start : null
   const busy = loading && rows === null
@@ -111,7 +138,10 @@ export function LiveFlowsPage() {
                 {rows ? rows.length : '—'}
                 <span className="metric__unit">条</span>
               </span>
-              <span className="metric__hint">{windowLabel(windowId)}，按窗口起点倒序最多 500 条</span>
+              <span className="metric__hint">
+                {windowLabel(windowId)}，最多 500 条
+                {excluded.length > 0 ? ` · 已排除 ${excluded.length} 个地址` : ''}
+              </span>
             </div>
             <div className="metric">
               <span className="metric__label">有流量的主机</span>
@@ -137,7 +167,7 @@ export function LiveFlowsPage() {
             </div>
           </div>
 
-          <Card title="流量记录" subtitle="切换窗口会立即重新查询；自动刷新只影响定时拉取。">
+          <Card title="流量记录" subtitle="排除 IP 由服务端过滤（源或宿命中即不返回）；切换窗口会立即重新查询。">
             <div className="filter-bar">
               <label className="filter-field">
                 <span className="field__label">窗口</span>
@@ -151,6 +181,16 @@ export function LiveFlowsPage() {
                     </option>
                   ))}
                 </select>
+              </label>
+              <label className="filter-field">
+                <span className="field__label">排除 IP</span>
+                <input
+                  value={excludeRaw}
+                  onChange={(event) => setExcludeRaw(event.target.value)}
+                  placeholder="源 / 宿命中即排除，逗号分隔"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
               </label>
               <div className="filter-field">
                 <span className="field__label">自动刷新</span>
@@ -179,7 +219,11 @@ export function LiveFlowsPage() {
             {rows && rows.length === 0 ? (
               <Empty
                 title="这个时间窗内没有流记录"
-                hint="数据来自证据服务的 flow_window。没有记录要么是窗口内确实没有公网流量，要么是数据面还没把 flow 投递进来。"
+                hint={
+                  excluded.length > 0
+                    ? `可能都命中了排除条件（${excluded.join('、')}）。清空输入框即可恢复。`
+                    : '数据来自证据服务的 flow_window。没有记录要么是窗口内确实没有公网流量，要么是数据面还没把 flow 投递进来。'
+                }
               />
             ) : null}
 
@@ -237,7 +281,9 @@ export function LiveFlowsPage() {
                   </table>
                 </div>
                 <div className="table__meta">
-                  共 {rows.length} 条{newest ? ` · 最新一条 ${formatDateTime(newest)}` : ''}
+                  共 {rows.length} 条
+                  {excluded.length > 0 ? ` · 已排除 ${excluded.length} 个地址` : ''}
+                  {newest ? ` · 最新一条 ${formatDateTime(newest)}` : ''}
                 </div>
               </>
             ) : null}

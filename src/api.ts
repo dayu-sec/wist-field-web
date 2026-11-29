@@ -329,6 +329,8 @@ export interface FlowQuery {
   direction?: '' | 'in' | 'out'
   /** `1` / `6` / `17` / `58`。 */
   protocol?: string
+  /** 逗号分隔的排除地址：源或宿命中任一地址的行不返回。 */
+  exclude?: string
   since?: string
   until?: string
   limit?: number
@@ -341,6 +343,7 @@ function flowParams(query: FlowQuery): string {
   if (query.peer) params.set('peer', query.peer)
   if (query.direction) params.set('direction', query.direction)
   if (query.protocol) params.set('protocol', query.protocol)
+  if (query.exclude) params.set('exclude', query.exclude)
   if (query.since) params.set('since', query.since)
   if (query.until) params.set('until', query.until)
   if (query.limit) params.set('limit', String(query.limit))
@@ -783,4 +786,106 @@ export async function getAtlasHosts(): Promise<AtlasHostItem[]> {
     '/api/atlas/hosts?limit=500',
   )
   return unwrapAtlas(body).hosts
+}
+
+// ---------------------------------------------------------------------------
+// 软件资产（按主机 / 按软件）
+//
+// 数据来自 atlas 的只读接口，经 BFF 的 `/api/atlas/*` 代理。
+// **口径**：只算现役实例（此刻在跑/在用的软件），不是“装过”；
+// 列表里没有某项**不等于**机器上没装（只有对外监听 / 属于治理类别才进清单）。
+// ---------------------------------------------------------------------------
+
+export interface HostSoftwareItem {
+  instanceId: string
+  anchorKind: string
+  anchorValue: string
+  packageName: string | null
+  productId: string | null
+  version: string | null
+  source: string | null
+  role: string[]
+  reason: string[]
+  status: string
+  /** 算不出权威 ID（hash）时的原因；有它就说明这条没有可信指纹。 */
+  identityMissingReason: string | null
+  firstSeenAt: string
+  lastSeenAt: string
+}
+
+/** 一台主机上值得管的软件。 */
+export async function getHostSoftware(hostId: string): Promise<HostSoftwareItem[]> {
+  const body = await request<AtlasEnvelope<{ software: HostSoftwareItem[] }>>(
+    `/api/atlas/hosts/${encodeURIComponent(hostId)}/software?limit=500`,
+  )
+  return unwrapAtlas(body).software
+}
+
+export interface SoftwareVersionCount {
+  version: string
+  hostCount: number
+}
+
+export interface SoftwareGroupItem {
+  /** “同一个软件”的键（包名优先，其次产品 id，已小写）。 */
+  key: string
+  packageName: string | null
+  productId: string | null
+  hostCount: number
+  exposedHostCount: number
+  versions: SoftwareVersionCount[]
+  lastSeenAt: string
+}
+
+export interface SoftwareGroupPage {
+  software: SoftwareGroupItem[]
+  /** 聚合后的总条数（分页前）；与 `software.length` 不同就说明只显示了前一批。 */
+  total: number
+  /** 有现役实例、但认不出包名/产品 id 的主机数（不进列表）。 */
+  unnamedHostCount: number
+  /** 扫到了上限：结果不是全量。 */
+  truncated: boolean
+}
+
+/** 按软件看机器（跨主机聚合；机器数降序）。 */
+export async function getSoftwareGroups(params?: {
+  q?: string
+  exposed?: boolean
+}): Promise<SoftwareGroupPage> {
+  const query = new URLSearchParams()
+  query.set('limit', '500')
+  if (params?.q) query.set('q', params.q)
+  if (params?.exposed) query.set('exposed', 'true')
+  const body = await request<AtlasEnvelope<SoftwareGroupPage>>(
+    `/api/atlas/software?${query.toString()}`,
+  )
+  return unwrapAtlas(body)
+}
+
+export interface SoftwareHostItem {
+  hostId: string
+  hostName: string
+  anchorKind: string
+  anchorValue: string
+  version: string | null
+  role: string[]
+  reason: string[]
+  status: string
+  lastSeenAt: string
+}
+
+/** 某个软件出现在哪些机器上。 */
+export interface SoftwareHostPage {
+  hosts: SoftwareHostItem[]
+  /** 持有该软件的部署位总数（分页前）。 */
+  total: number
+  truncated: boolean
+}
+
+/** 某个软件出现在哪些机器上。 */
+export async function getSoftwareHosts(key: string): Promise<SoftwareHostPage> {
+  const body = await request<AtlasEnvelope<SoftwareHostPage>>(
+    `/api/atlas/software/hosts?key=${encodeURIComponent(key)}&limit=500`,
+  )
+  return unwrapAtlas(body)
 }

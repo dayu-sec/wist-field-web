@@ -1,0 +1,528 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ApiError,
+  getAtlasHosts,
+  getHostSoftware,
+  getSoftwareGroups,
+  getSoftwareHosts,
+  type AtlasHostItem,
+  type HostSoftwareItem,
+  type SoftwareGroupPage,
+  type SoftwareHostPage,
+} from '../api'
+import { formatRelativeTime } from '../format'
+import {
+  Badge,
+  Block,
+  Card,
+  Empty,
+  ErrorBanner,
+  InfoBanner,
+  Mono,
+  PageShell,
+  type BadgeTone,
+} from '../components/ui'
+
+const REFRESH_MS = 60_000
+
+type Mode = 'by-host' | 'by-software'
+
+const MODES: { id: Mode; label: string; hint: string }[] = [
+  { id: 'by-host', label: '按主机', hint: '这台机器上值得管的软件' },
+  { id: 'by-software', label: '按软件', hint: '这个软件在哪些机器上运行' },
+]
+
+const ROLE_LABELS: Record<string, string> = {
+  exposed_service: '对外服务',
+  business_runtime: '业务运行时',
+  middleware: '中间件',
+  runtime: '运行时',
+  agent: '采集器',
+}
+
+const REASON_LABELS: Record<string, string> = {
+  listener: '持有监听端口',
+  service_binding: '挂在业务上',
+  governance_class: '属于治理类别',
+  fingerprint_candidate: '指纹候选',
+}
+
+const ANCHOR_LABELS: Record<string, string> = {
+  systemd_unit: 'systemd unit',
+  container: '容器',
+  socket: 'socket',
+  argv0: '启动命令',
+  install_root: '安装目录',
+  process: '进程',
+  app_bundle: '.app',
+}
+
+const STATUS_LABELS: Record<string, { label: string; tone: BadgeTone }> = {
+  official: { label: '已验真', tone: 'green' },
+  claimed_mismatch: { label: '文件被替换', tone: 'red' },
+  ours: { label: '我们自己的构建', tone: 'blue' },
+  human_confirmed: { label: '人工确认', tone: 'green' },
+  ai_suspected: { label: 'AI 推断', tone: 'amber' },
+  observed: { label: '已观测', tone: 'gray' },
+  identity_missing: { label: '无权威身份', tone: 'amber' },
+}
+
+function errorText(err: unknown): string {
+  return err instanceof ApiError ? `${err.message}（${err.code}）` : String(err)
+}
+
+function labelList(values: string[], table: Record<string, string>): string {
+  if (values.length === 0) return '—'
+  return values.map((value) => table[value] ?? value).join(' · ')
+}
+
+function versionText(value: string | null): string {
+  const trimmed = (value ?? '').trim()
+  return trimmed === '' || trimmed === 'unknown' ? '未知' : trimmed
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const meta = STATUS_LABELS[status] ?? { label: status, tone: 'gray' as BadgeTone }
+  return <Badge tone={meta.tone}>{meta.label}</Badge>
+}
+
+function Anchor({ kind, value }: { kind: string; value: string }) {
+  return (
+    <span>
+      <Mono>{value}</Mono>
+      <span className="muted"> {ANCHOR_LABELS[kind] ?? kind}</span>
+    </span>
+  )
+}
+
+/**
+ * 软件资产：按主机 / 按软件两个视图。
+ *
+ * 口径只有一条：**只算此刻在跑的软件**。列表里没有某一项，不等于机器上没装 ——
+ * 只有「对外监听 / 属于治理类别」才进清单。空态必须把这句话写出来，否则会被读成
+ * 「没有软件」。
+ */
+export function SoftwarePage() {
+  const [mode, setMode] = useState<Mode>('by-host')
+  const [hosts, setHosts] = useState<AtlasHostItem[] | null>(null)
+  const [hostId, setHostId] = useState('')
+  const [hostSoftware, setHostSoftware] = useState<HostSoftwareItem[] | null>(null)
+  const [groups, setGroups] = useState<SoftwareGroupPage | null>(null)
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [selectedHosts, setSelectedHosts] = useState<SoftwareHostPage | null>(null)
+  const [query, setQuery] = useState('')
+  const [exposedOnly, setExposedOnly] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  // 详情请求的“最新一次”标记：连续点两行时，旧响应不能盖掉新选择。
+  const groupRequest = useRef(0)
+  // 主机视图同理：快速切换主机时，上一台机器的慢响应不能盖掉当前这台。
+  const hostRequest = useRef(0)
+
+  const liveHosts = useMemo(() => (hosts ?? []).filter((host) => !host.stale), [hosts])
+
+  const loadHosts = useCallback(async () => {
+    const value = await getAtlasHosts()
+    setHosts(value)
+    const firstLive = value.find((host) => !host.stale)
+    setHostId((current) => {
+      // 只认**未退役**的主机：选中的机器退役后，select 里已经没有这一项，
+      // 继续留着 id 会拿一个看不见的机器去查数据。
+      if (current && value.some((host) => !host.stale && host.id === current)) return current
+      return firstLive?.id ?? ''
+    })
+  }, [])
+
+  const loadHostView = useCallback(async (id: string) => {
+    const requestId = hostRequest.current + 1
+    hostRequest.current = requestId
+    if (!id) {
+      setHostSoftware([])
+      return
+    }
+    const rows = await getHostSoftware(id)
+    if (requestId === hostRequest.current) setHostSoftware(rows)
+  }, [])
+
+  const loadGroupView = useCallback(async (text: string, exposed: boolean) => {
+    setGroups(await getSoftwareGroups({ q: text || undefined, exposed }))
+  }, [])
+
+  const refreshActive = useCallback(async () => {
+    if (mode === 'by-host') {
+      if (hostId) await loadHostView(hostId)
+      return
+    }
+    await loadGroupView(query.trim(), exposedOnly)
+  }, [hostId, loadGroupView, loadHostView, mode, query, exposedOnly])
+
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    const failures: string[] = []
+    try {
+      await loadHosts()
+    } catch (err) {
+      failures.push(`主机：${errorText(err)}`)
+    }
+    try {
+      await refreshActive()
+    } catch (err) {
+      failures.push(`软件：${errorText(err)}`)
+    }
+    setError(failures.length > 0 ? failures.join('；') : null)
+    setLoading(false)
+  }, [loadHosts, refreshActive])
+
+  // 首屏只拉主机；选中主机后再拉它的软件 —— 不要在每次输入/筛选变化时都重拉主机。
+  useEffect(() => {
+    setLoading(true)
+    void loadHosts()
+      .catch((err) => setError(errorText(err)))
+      .finally(() => setLoading(false))
+  }, [loadHosts])
+
+  useEffect(() => {
+    if (mode !== 'by-host' || !hostId) return
+    void loadHostView(hostId).catch((err) => setError(errorText(err)))
+  }, [hostId, loadHostView, mode])
+
+  // 搜索框输入较快：250ms 内没有新输入才打接口。
+  useEffect(() => {
+    if (mode !== 'by-software') return
+    const timer = window.setTimeout(() => {
+      void loadGroupView(query.trim(), exposedOnly).catch((err) => setError(errorText(err)))
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [exposedOnly, loadGroupView, mode, query])
+
+  // 自动刷新只刷“当前视图”，不重拉主机。
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void refreshActive().catch((err) => setError(errorText(err)))
+    }, REFRESH_MS)
+    return () => window.clearInterval(timer)
+  }, [refreshActive])
+
+  // 换筛选条件后旧的“某个软件的机器列表”不再对应当前结果，直接收起（并作废在途请求）。
+  useEffect(() => {
+    groupRequest.current += 1
+    setSelectedKey(null)
+    setSelectedHosts(null)
+  }, [mode, query, exposedOnly])
+
+  const openGroup = useCallback(async (key: string) => {
+    const requestId = groupRequest.current + 1
+    groupRequest.current = requestId
+    setSelectedKey(key)
+    setSelectedHosts(null)
+    try {
+      const hosts = await getSoftwareHosts(key)
+      if (requestId === groupRequest.current) setSelectedHosts(hosts)
+    } catch (err) {
+      if (requestId === groupRequest.current) setError(errorText(err))
+    }
+  }, [])
+
+  const summary =
+    mode === 'by-host'
+      ? hostSoftware === null
+        ? loading
+          ? '正在读取…'
+          : '尚未读取'
+        : `${hostSoftware.length} 个软件实例`
+      : groups === null
+        ? loading
+          ? '正在读取…'
+          : '尚未读取'
+        : groups.software.length < groups.total
+          ? `${groups.software.length} / ${groups.total} 个软件 · 按机器数排序`
+          : `${groups.total} 个软件 · 按机器数排序`
+
+  return (
+    <PageShell
+      title="软件资产"
+      summary={
+        <>
+          这台机器上值得管的软件，以及每个软件在哪些机器上运行。
+          <span className="muted">
+            {' '}
+            只算此刻在跑的软件；列表里没有某一项，不等于机器上没装。
+          </span>
+        </>
+      }
+      actions={
+        <button
+          type="button"
+          className="button button--ghost button--sm"
+          onClick={() => void refresh()}
+          disabled={loading}
+        >
+          {loading ? '同步中…' : '刷新'}
+        </button>
+      }
+    >
+      {error ? <ErrorBanner>{error}</ErrorBanner> : null}
+
+      <Block wide>
+        <div className="stack">
+          <div className="tabs" role="tablist" aria-label="软件资产视图">
+            {MODES.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={mode === item.id}
+                className={`tabs__item${mode === item.id ? ' tabs__item--active' : ''}`}
+                onClick={() => setMode(item.id)}
+              >
+                <span className="tabs__label">{item.label}</span>
+                <span className="tabs__hint">{item.hint}</span>
+              </button>
+            ))}
+          </div>
+
+          {mode === 'by-host' ? (
+            <Card title="按主机看" subtitle={summary}>
+              {hosts === null ? (
+                <p className="muted">{loading ? '正在读取…' : '尚未读取'}</p>
+              ) : liveHosts.length === 0 ? (
+                <Empty
+                  title="还没有主机"
+                  hint="主机由端侧发现（DSNAP）写入 atlas。机器连上并上报后，这里才会出现。"
+                />
+              ) : (
+                <>
+                  <div className="statusline">
+                    <label className="filter-field">
+                      <span className="field__label">主机</span>
+                      <select
+                        value={hostId}
+                        onChange={(event) => setHostId(event.target.value)}
+                      >
+                        {liveHosts.map((host) => (
+                          <option key={host.id} value={host.id}>
+                            {host.hostName}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  {!hostId ? (
+                    <Empty title="选择一台主机" hint="选中后显示这台机器上值得管的软件。" />
+                  ) : hostSoftware === null ? (
+                    <p className="muted">{loading ? '正在读取…' : '尚未读取'}</p>
+                  ) : hostSoftware.length === 0 ? (
+                    <Empty
+                      title="暂无软件数据（agent 尚未上报）"
+                      hint="这不等于没装软件：只有「对外监听」或「属于治理类别」的软件才会进这份清单。"
+                    />
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th>部署位</th>
+                            <th>包</th>
+                            <th>版本</th>
+                            <th>角色</th>
+                            <th>为什么在名单里</th>
+                            <th>状态</th>
+                            <th>最近观测</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {hostSoftware.map((item) => (
+                            <tr key={item.instanceId}>
+                              <td>
+                                <Anchor kind={item.anchorKind} value={item.anchorValue} />
+                              </td>
+                              <td>{item.packageName ?? '未知'}</td>
+                              <td>{versionText(item.version)}</td>
+                              <td>{labelList(item.role, ROLE_LABELS)}</td>
+                              <td>{labelList(item.reason, REASON_LABELS)}</td>
+                              <td>
+                                <StatusBadge status={item.status} />
+                              </td>
+                              <td>{formatRelativeTime(item.lastSeenAt)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              )}
+            </Card>
+          ) : (
+            <Card title="按软件看" subtitle={summary}>
+              <div className="statusline">
+                <label className="filter-field">
+                  <span className="field__label">搜索</span>
+                  <input
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="包名 / 产品 id"
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </label>
+                <label className="filter-field">
+                  <span className="field__label">范围</span>
+                  <span>
+                    <input
+                      type="checkbox"
+                      checked={exposedOnly}
+                      onChange={(event) => setExposedOnly(event.target.checked)}
+                    />{' '}
+                    只看对外服务
+                  </span>
+                </label>
+              </div>
+
+              {groups === null ? (
+                <p className="muted">{loading ? '正在读取…' : '尚未读取'}</p>
+              ) : (
+                <>
+                  {groups.truncated ? (
+                    <InfoBanner tone="warn">
+                      数据量超过扫描上限，本次结果可能不完整（只统计了前一批现役实例）。
+                    </InfoBanner>
+                  ) : null}
+                  {!query.trim() && groups.unnamedHostCount > 0 ? (
+                    <InfoBanner tone="warn">
+                      还有 {groups.unnamedHostCount} 台机器有软件，但认不出包名（既不进下面的列表，也不猜）。
+                    </InfoBanner>
+                  ) : null}
+
+                  {groups.software.length === 0 ? (
+                    <Empty
+                      title="暂无软件数据（agent 尚未上报）"
+                      hint="这不等于没装软件：只有「对外监听」或「属于治理类别」的软件才会进这份清单。"
+                    />
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th>软件</th>
+                            <th>版本分布</th>
+                            <th>机器数</th>
+                            <th>对外</th>
+                            <th>最近观测</th>
+                            <th />
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {groups.software.map((item) => (
+                            <tr key={item.key}>
+                              <td>
+                                <Mono>{item.packageName ?? item.key}</Mono>
+                                {item.productId && item.productId !== item.key ? (
+                                  <span className="muted"> {item.productId}</span>
+                                ) : null}
+                              </td>
+                              <td>
+                                {item.versions
+                                  .map(
+                                    (entry) =>
+                                      `${versionText(entry.version)} × ${entry.hostCount}`,
+                                  )
+                                  .join(' · ')}
+                              </td>
+                              <td>{item.hostCount}</td>
+                              <td>
+                                {item.exposedHostCount > 0 ? (
+                                  <Badge tone="amber">{item.exposedHostCount} 台</Badge>
+                                ) : (
+                                  <span className="muted">—</span>
+                                )}
+                              </td>
+                              <td>{formatRelativeTime(item.lastSeenAt)}</td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="button button--ghost button--sm"
+                                  onClick={() => void openGroup(item.key)}
+                                >
+                                  查看机器
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {selectedKey ? (
+                <div style={{ marginTop: 16 }}>
+                  <Card title={`运行 ${selectedKey} 的机器`} subtitle={summaryForKey(selectedHosts)}>
+                    {selectedHosts?.truncated ? (
+                      <InfoBanner tone="warn">
+                        数据量超过扫描上限，下面可能不是全部机器。
+                      </InfoBanner>
+                    ) : null}
+                    {selectedHosts === null ? (
+                      <p className="muted">正在读取…</p>
+                    ) : selectedHosts.hosts.length === 0 ? (
+                      <Empty
+                        title="没有机器在运行它了"
+                        hint="可能是刚升级/重启，下一轮上报后会自动刷新。"
+                      />
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>主机</th>
+                              <th>部署位</th>
+                              <th>版本</th>
+                              <th>角色</th>
+                              <th>为什么在名单里</th>
+                              <th>状态</th>
+                              <th>最近观测</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {selectedHosts.hosts.map((item) => (
+                              <tr key={`${item.hostId}:${item.anchorKind}:${item.anchorValue}`}>
+                                <td>{item.hostName}</td>
+                                <td>
+                                  <Anchor kind={item.anchorKind} value={item.anchorValue} />
+                                </td>
+                                <td>{versionText(item.version)}</td>
+                                <td>{labelList(item.role, ROLE_LABELS)}</td>
+                                <td>{labelList(item.reason, REASON_LABELS)}</td>
+                                <td>
+                                  <StatusBadge status={item.status} />
+                                </td>
+                                <td>{formatRelativeTime(item.lastSeenAt)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </Card>
+                </div>
+              ) : null}
+            </Card>
+          )}
+        </div>
+      </Block>
+    </PageShell>
+  )
+}
+
+function summaryForKey(page: SoftwareHostPage | null): string {
+  if (page === null) return '正在读取…'
+  if (page.hosts.length === 0) return '没有机器在运行它'
+  if (page.total > page.hosts.length) {
+    return `共 ${page.total} 个部署位（已显示 ${page.hosts.length}）`
+  }
+  const machineCount = new Set(page.hosts.map((host) => host.hostId)).size
+  return `${machineCount} 台机器 · ${page.hosts.length} 个部署位`
+}

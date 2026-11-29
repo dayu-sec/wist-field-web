@@ -21,6 +21,7 @@ import { PlaceholderPage } from './pages/PlaceholderPage'
 import { IngestPage } from './pages/IngestPage'
 import { MetricsPage } from './pages/MetricsPage'
 import { NetworkPage } from './pages/NetworkPage'
+import { SoftwarePage } from './pages/SoftwarePage'
 
 // 拓扑画布带 cytoscape（~200KB gzip）：只有进这一页才加载，别拖慢首屏。
 const TopologyPage = lazy(() =>
@@ -32,6 +33,7 @@ const TABS: Tab[] = [
   'evidence',
   'topology',
   'network',
+  'software',
   'flows',
   'live',
   'metrics',
@@ -297,6 +299,8 @@ export default function App() {
           }}
         />
       ) : null}
+
+      {route.tab === 'software' ? <SoftwarePage /> : null}
 
       {route.tab === 'health' ? (
         <HealthPage

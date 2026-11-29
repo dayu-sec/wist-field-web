@@ -8,6 +8,7 @@ export type Tab =
   | 'evidence'
   | 'topology'
   | 'network'
+  | 'software'
   | 'flows'
   | 'live'
   | 'metrics'
@@ -35,6 +36,7 @@ const TAB_LABELS: Record<Tab, string> = {
   evidence: '证据',
   topology: '资产拓扑',
   network: '网络资产',
+  software: '软件资产',
   flows: '主机流量',
   live: '实时流量',
   metrics: '运行指标',
@@ -55,6 +57,7 @@ const NAV_MAIN: { tab: Tab; icon: ReactNode }[] = [
   { tab: 'evidence', icon: <IconEvidence /> },
   { tab: 'topology', icon: <IconTopology /> },
   { tab: 'network', icon: <IconNetwork /> },
+  { tab: 'software', icon: <IconSoftware /> },
   { tab: 'flows', icon: <IconFlows /> },
   { tab: 'live', icon: <IconLive /> },
   { tab: 'metrics', icon: <IconMetrics /> },
@@ -128,6 +131,16 @@ function IconNetwork() {
       <rect x="1.4" y="1.6" width="9.6" height="6.4" rx="1.4" fill="none" stroke="currentColor" strokeWidth="1.4" />
       <rect x="3.6" y="4" width="9.6" height="6.4" rx="1.4" fill="none" stroke="currentColor" strokeWidth="1.4" />
       <path d="M13.2 10.4v3.2M11.8 12h2.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 软件：一个包/盒子。 */
+function IconSoftware() {
+  return (
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+      <path d="M8 1.8 14 4.6v6.8L8 14.2 2 11.4V4.6z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M2.2 4.7 8 7.4l5.8-2.7M8 7.4v6.6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
     </svg>
   )
 }
