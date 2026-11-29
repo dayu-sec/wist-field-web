@@ -9,6 +9,7 @@ export type Tab =
   | 'topology'
   | 'network'
   | 'flows'
+  | 'live'
   | 'metrics'
   | 'health'
   | 'devices'
@@ -35,6 +36,7 @@ const TAB_LABELS: Record<Tab, string> = {
   topology: '资产拓扑',
   network: '网络资产',
   flows: '主机流量',
+  live: '实时流量',
   metrics: '运行指标',
   health: '接口可用性',
   devices: '安全设备',
@@ -54,6 +56,7 @@ const NAV_MAIN: { tab: Tab; icon: ReactNode }[] = [
   { tab: 'topology', icon: <IconTopology /> },
   { tab: 'network', icon: <IconNetwork /> },
   { tab: 'flows', icon: <IconFlows /> },
+  { tab: 'live', icon: <IconLive /> },
   { tab: 'metrics', icon: <IconMetrics /> },
   { tab: 'devices', icon: <IconDevice /> },
 ]
@@ -134,6 +137,15 @@ function IconFlows() {
     <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
       <path d="M2 4.4h8.2M8.4 2.6l1.8 1.8-1.8 1.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
       <path d="M14 11.6H5.8M7.6 9.8 5.8 11.6l1.8 1.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+/** 实时：一条脉冲线 + 一个刷新点。 */
+function IconLive() {
+  return (
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+      <path d="M1.4 8h3l1.4-3.4L8 11.4l1.4-3.4h5.2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
