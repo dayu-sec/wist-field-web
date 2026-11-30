@@ -331,6 +331,8 @@ export interface FlowQuery {
   protocol?: string
   /** 逗号分隔的排除地址：源或宿命中任一地址的行不返回。 */
   exclude?: string
+  /** 字节下限：只返回 `bytes` **严格大于**该值的行。 */
+  bytesGt?: number
   since?: string
   until?: string
   limit?: number
@@ -344,6 +346,7 @@ function flowParams(query: FlowQuery): string {
   if (query.direction) params.set('direction', query.direction)
   if (query.protocol) params.set('protocol', query.protocol)
   if (query.exclude) params.set('exclude', query.exclude)
+  if (query.bytesGt !== undefined) params.set('bytes_gt', String(query.bytesGt))
   if (query.since) params.set('since', query.since)
   if (query.until) params.set('until', query.until)
   if (query.limit) params.set('limit', String(query.limit))

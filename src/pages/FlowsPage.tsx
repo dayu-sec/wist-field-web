@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ApiError,
   listFlowPeers,
@@ -6,7 +6,8 @@ import {
   type FlowPeerRow,
   type FlowRow,
 } from '../api'
-import { Badge, Block, Card, Empty, ErrorBanner, InfoBanner, PageShell } from '../components/ui'
+import { Badge, Block, Card, CopyToast, Empty, ErrorBanner, InfoBanner, PageShell } from '../components/ui'
+import { useCopyRow } from '../copy'
 import { formatBytes, formatDateTime } from '../format'
 
 /** 一页多少行：证据读口默认 500，这里取小一点，翻页按钮才有意义。 */
@@ -28,6 +29,13 @@ const PROTOCOLS: { value: string; label: string }[] = [
   { value: '17', label: 'UDP' },
   { value: '1', label: 'ICMP' },
   { value: '58', label: 'ICMPv6' },
+]
+
+/** 字节下限（严格大于）：现场排查时常先滤掉握手 / 心跳这类小包窗口。 */
+const BYTES_FILTERS: { value: string; label: string }[] = [
+  { value: '', label: '全部大小' },
+  { value: '256', label: '> 256 B' },
+  { value: '1024', label: '> 1024 B' },
 ]
 
 const PROTOCOL_LABELS: Record<string, string> = {
@@ -63,6 +71,8 @@ interface FlowFilters {
   peer?: string
   direction?: '' | 'in' | 'out'
   protocol?: string
+  /** 字节下限（严格大于）；`undefined` = 不过滤。 */
+  bytesGt?: number
 }
 
 interface AppliedQuery extends Range, FlowFilters {}
@@ -75,6 +85,11 @@ function endpoint(address: string, port: string): string {
 
 function isIcmp(protocol: string): boolean {
   return protocol === '1' || protocol === '58'
+}
+
+/** 复制提示里用「主机 · 源 → 宿」指代这一行，比列一堆字段好认。 */
+function flowRowLabel(row: FlowRow): string {
+  return `${row.host_id} · ${endpoint(row.srcaddr, row.srcport)} → ${endpoint(row.dstaddr, row.dstport)}`
 }
 
 /**
@@ -92,6 +107,7 @@ export function FlowsPage() {
   const [peer, setPeer] = useState('')
   const [direction, setDirection] = useState<'' | 'in' | 'out'>('')
   const [protocol, setProtocol] = useState('')
+  const [bytesGt, setBytesGt] = useState('')
   const [windowId, setWindowId] = useState<WindowId>('1h')
   const [applied, setApplied] = useState<AppliedQuery | null>(null)
   const [rows, setRows] = useState<FlowRow[] | null>(null)
@@ -105,9 +121,14 @@ export function FlowsPage() {
   const [peerHosts, setPeerHosts] = useState<FlowPeerRow[] | null>(null)
   const [peerLoading, setPeerLoading] = useState(false)
   const [peerError, setPeerError] = useState<string | null>(null)
+  // 点行复制整行 JSON（两张表共用一套提示）。
+  const { state: copyState, label: copyLabel, rowProps } = useCopyRow()
+  // 并发保护：手动查询「加载更多」可能交叠，晚到的旧响应不能覆盖 / 拼接错位。
+  const requestSeq = useRef(0)
 
   const fetchPage = useCallback(
     async (query: AppliedQuery, cursor: string | null, reset: boolean) => {
+      const seq = ++requestSeq.current
       setLoading(true)
       setError(null)
       try {
@@ -116,18 +137,22 @@ export function FlowsPage() {
           peer: query.peer,
           direction: query.direction,
           protocol: query.protocol,
+          bytesGt: query.bytesGt,
           since: query.since,
           until: query.until,
           limit: PAGE_SIZE,
           cursor,
         })
+        // 新的查询 / 翻页已经把这一页取代了：旧响应不能拼进新列表。
+        if (seq !== requestSeq.current) return
         setRows((previous) => (reset || !previous ? page.rows : [...previous, ...page.rows]))
         setNextCursor(page.next_cursor)
       } catch (err) {
+        if (seq !== requestSeq.current) return
         setError(errorText(err))
         if (reset) setRows(null)
       } finally {
-        setLoading(false)
+        if (seq === requestSeq.current) setLoading(false)
       }
     },
     [],
@@ -140,11 +165,12 @@ export function FlowsPage() {
       peer: peer.trim() || undefined,
       direction: direction || undefined,
       protocol: protocol || undefined,
+      bytesGt: bytesGt ? Number(bytesGt) : undefined,
     }
     setApplied(query)
     setNextCursor(null)
     void fetchPage(query, null, true)
-  }, [direction, fetchPage, hostId, peer, protocol, windowId])
+  }, [bytesGt, direction, fetchPage, hostId, peer, protocol, windowId])
 
   // 落页先给一屏：默认最近 1 小时、全部主机。空结果本身也是答案（见下面的口径说明）。
   useEffect(() => {
@@ -191,7 +217,7 @@ export function FlowsPage() {
 
           <Card
             title="按主机看流量"
-            subtitle="时间窗在点「查询」时锁定，翻页沿用同一个窗。"
+            subtitle="时间窗在点「查询」时锁定，翻页沿用同一个窗；点任意一行可复制该行 JSON。"
           >
             <form
               className="filter-bar"
@@ -235,6 +261,16 @@ export function FlowsPage() {
                 <span className="field__label">协议</span>
                 <select value={protocol} onChange={(event) => setProtocol(event.target.value)}>
                   {PROTOCOLS.map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="filter-field">
+                <span className="field__label">字节</span>
+                <select value={bytesGt} onChange={(event) => setBytesGt(event.target.value)}>
+                  {BYTES_FILTERS.map((item) => (
                     <option key={item.value} value={item.value}>
                       {item.label}
                     </option>
@@ -305,6 +341,7 @@ export function FlowsPage() {
                       {rows.map((row, index) => (
                         <tr
                           key={`${row.host_id}-${row.ifname}-${row.srcaddr}-${row.srcport}-${row.dstaddr}-${row.dstport}-${row.window_start}-${index}`}
+                          {...rowProps(row, flowRowLabel(row))}
                         >
                           <td>{formatDateTime(row.window_start)}</td>
                           <td>
@@ -379,7 +416,7 @@ export function FlowsPage() {
 
           <Card
             title="谁连过这个地址"
-            subtitle="按对端 IP 反查：入站看对方是源、出站看对方是宿，两侧分别汇总。"
+            subtitle="按对端 IP 反查：入站看对方是源、出站看对方是宿，两侧分别汇总；点任意一行可复制该行 JSON。"
           >
             <form
               className="filter-bar"
@@ -450,7 +487,7 @@ export function FlowsPage() {
                   </thead>
                   <tbody>
                     {peerHosts.map((row) => (
-                      <tr key={row.host_id}>
+                      <tr key={row.host_id} {...rowProps(row, row.host_name ?? row.host_id)}>
                         <td>
                           <strong>{row.host_name ?? row.host_id}</strong>
                           {row.host_name ? (
@@ -472,6 +509,7 @@ export function FlowsPage() {
           </Card>
         </div>
       </Block>
+      <CopyToast state={copyState} label={copyLabel} />
     </PageShell>
   )
 }

@@ -109,6 +109,23 @@ export function InfoBanner({
   return <div className={`banner banner--${tone}`}>{children}</div>
 }
 
+/**
+ * 点击复制后的轻提示：固定在视口底部，不打断页面布局。
+ * 空闲时保留空壳，让 `aria-live` 区域先存在，成功 / 失败才有读屏播报。
+ */
+export function CopyToast({ state, label }: { state: 'idle' | 'ok' | 'failed'; label: string }) {
+  const className =
+    state === 'idle'
+      ? 'copy-toast'
+      : `copy-toast copy-toast--visible${state === 'failed' ? ' copy-toast--failed' : ''}`
+  return (
+    <div className={className} role="status" aria-live="polite">
+      {state === 'ok' ? `已复制${label ? ` · ${label}` : ''}` : null}
+      {state === 'failed' ? '复制失败：浏览器拒绝了剪贴板权限' : null}
+    </div>
+  )
+}
+
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="field">

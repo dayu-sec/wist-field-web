@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, listFlows, type FlowRow } from '../api'
-import { Badge, Block, Card, Empty, ErrorBanner, InfoBanner, PageShell } from '../components/ui'
+import { Badge, Block, Card, CopyToast, Empty, ErrorBanner, InfoBanner, PageShell } from '../components/ui'
+import { useCopyRow } from '../copy'
+import { parseExclude } from '../flowFilters'
 import { formatBytes, formatDateTime } from '../format'
 
 /** 实时视图：只读「最近一段时间的流记录」，每 10 秒自动刷新。 */
 const REFRESH_MS = 10_000
-/** 排除 IP 输入后的防抖：等用户输完再查，避免每个字符一次请求。 */
-const EXCLUDE_DEBOUNCE_MS = 400
+/** 筛选条件变化后的防抖：排除 IP 是逐字符输入的，等用户输完再查；下拉选择也共用这一段。 */
+const FILTER_DEBOUNCE_MS = 400
 
 const WINDOWS = [
   { id: '15m', label: '最近 15 分钟', seconds: 900 },
@@ -24,6 +26,27 @@ const PROTOCOL_LABELS: Record<string, string> = {
   '58': 'ICMPv6',
 }
 
+const PROTOCOLS: { value: string; label: string }[] = [
+  { value: '', label: '全部协议' },
+  { value: '6', label: 'TCP' },
+  { value: '17', label: 'UDP' },
+  { value: '1', label: 'ICMP' },
+  { value: '58', label: 'ICMPv6' },
+]
+
+const DIRECTIONS: { value: '' | 'in' | 'out'; label: string }[] = [
+  { value: '', label: '全部方向' },
+  { value: 'out', label: '外发（host → 对端）' },
+  { value: 'in', label: '入站（对端 → host）' },
+]
+
+/** 字节下限（严格大于）：现场排查时常先滤掉握手 / 心跳这类小包窗口。 */
+const BYTES_FILTERS: { value: string; label: string }[] = [
+  { value: '', label: '全部大小' },
+  { value: '256', label: '> 256 B' },
+  { value: '1024', label: '> 1024 B' },
+]
+
 function windowSeconds(id: WindowId): number {
   return WINDOWS.find((item) => item.id === id)?.seconds ?? 900
 }
@@ -36,70 +59,71 @@ function endpoint(address: string, port: string): string {
   return port && port !== '0' ? `${address}:${port}` : address
 }
 
+/** 复制提示里用「源 → 宿」指代这一行，比列一堆字段好认。 */
+function rowLabel(row: FlowRow): string {
+  return `${endpoint(row.srcaddr, row.srcport)} → ${endpoint(row.dstaddr, row.dstport)}`
+}
+
 function errorText(err: unknown): string {
   return err instanceof ApiError ? `${err.message}（${err.code}）` : String(err)
 }
 
-function isIPv4(value: string): boolean {
-  const parts = value.split('.')
-  return (
-    parts.length === 4 &&
-    parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
-  )
-}
-
-/** 只把看起来完整的 IP 交给服务端：输入过程中（如 `183.`）不触发 400。 */
-function parseExclude(raw: string): string[] {
-  return raw
-    .split(/[,\s]+/)
-    .map((item) => item.trim())
-    .filter((item) => Boolean(item) && (isIPv4(item) || item.includes(':')))
-}
-
 export function LiveFlowsPage() {
   const [windowId, setWindowId] = useState<WindowId>('15m')
+  const [protocol, setProtocol] = useState('')
+  const [direction, setDirection] = useState<'' | 'in' | 'out'>('')
+  const [bytesGt, setBytesGt] = useState('')
   const [auto, setAuto] = useState(true)
   const [excludeRaw, setExcludeRaw] = useState('')
   const [rows, setRows] = useState<FlowRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [lastLoadedAt, setLastLoadedAt] = useState<Date | null>(null)
+  // 点行复制整行 JSON，轻提示给反馈。
+  const { state: copyState, label: copyLabel, rowProps } = useCopyRow()
 
-  // 定时器读最新的窗口 / 排除条件，避免闭包拿到旧值。
-  const windowRef = useRef<WindowId>(windowId)
-  windowRef.current = windowId
-  const excludeRef = useRef<string[]>([])
-  excludeRef.current = parseExclude(excludeRaw)
+  // 定时器读最新的筛选条件，避免闭包拿到旧值。
+  const filtersRef = useRef({ windowId, protocol, direction, bytesGt, excludeRaw })
+  filtersRef.current = { windowId, protocol, direction, bytesGt, excludeRaw }
+  // 并发保护：筛选变化与自动刷新可能同时在跑，晚到的旧响应不能盖掉新结果。
+  const requestSeq = useRef(0)
 
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current
     setLoading(true)
     setError(null)
     try {
+      const { windowId, protocol, direction, bytesGt, excludeRaw } = filtersRef.current
+      const exclude = parseExclude(excludeRaw)
       const now = new Date()
-      const since = new Date(now.getTime() - windowSeconds(windowRef.current) * 1_000)
-      const exclude = excludeRef.current
+      const since = new Date(now.getTime() - windowSeconds(windowId) * 1_000)
       const page = await listFlows({
         since: since.toISOString(),
         until: now.toISOString(),
         limit: 500,
         exclude: exclude.length > 0 ? exclude.join(',') : undefined,
+        protocol: protocol || undefined,
+        direction: direction || undefined,
+        bytesGt: bytesGt ? Number(bytesGt) : undefined,
       })
+      if (seq !== requestSeq.current) return
       setRows(page.rows)
       setLastLoadedAt(new Date())
     } catch (err) {
+      if (seq !== requestSeq.current) return
       setError(errorText(err))
     } finally {
-      setLoading(false)
+      if (seq === requestSeq.current) setLoading(false)
     }
   }, [])
 
-  // 窗口或排除条件变化后查一次；首次进入也走这里。防抖避免逐字符请求。
+  // 筛选条件变化后查一次；首次进入也走这里。防抖避免逐字符请求。
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void load()
-    }, EXCLUDE_DEBOUNCE_MS)
+    }, FILTER_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-  }, [load, windowId, excludeRaw])
+  }, [load, windowId, excludeRaw, protocol, direction, bytesGt])
 
   // 自动刷新：只由开关控制，窗口切换不重置定时器。
   useEffect(() => {
@@ -110,7 +134,7 @@ export function LiveFlowsPage() {
     return () => window.clearInterval(timer)
   }, [auto, load])
 
-  const excluded = excludeRef.current
+  const excluded = parseExclude(excludeRaw)
   const hostCount = rows ? new Set(rows.map((row) => row.host_id)).size : 0
   const newest = rows && rows.length > 0 ? rows[0].window_start : null
   const busy = loading && rows === null
@@ -167,7 +191,10 @@ export function LiveFlowsPage() {
             </div>
           </div>
 
-          <Card title="流量记录" subtitle="排除 IP 由服务端过滤（源或宿命中即不返回）；切换窗口会立即重新查询。">
+          <Card
+            title="流量记录"
+            subtitle="筛选（协议 / 方向 / 字节 / 排除 IP）都由服务端过滤，条件变化立即重新查询；点任意一行可复制该行 JSON。"
+          >
             <div className="filter-bar">
               <label className="filter-field">
                 <span className="field__label">窗口</span>
@@ -177,6 +204,39 @@ export function LiveFlowsPage() {
                 >
                   {WINDOWS.map((item) => (
                     <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="filter-field">
+                <span className="field__label">协议</span>
+                <select value={protocol} onChange={(event) => setProtocol(event.target.value)}>
+                  {PROTOCOLS.map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="filter-field">
+                <span className="field__label">方向</span>
+                <select
+                  value={direction}
+                  onChange={(event) => setDirection(event.target.value as '' | 'in' | 'out')}
+                >
+                  {DIRECTIONS.map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="filter-field">
+                <span className="field__label">字节</span>
+                <select value={bytesGt} onChange={(event) => setBytesGt(event.target.value)}>
+                  {BYTES_FILTERS.map((item) => (
+                    <option key={item.value} value={item.value}>
                       {item.label}
                     </option>
                   ))}
@@ -248,6 +308,7 @@ export function LiveFlowsPage() {
                       {rows.map((row, index) => (
                         <tr
                           key={`${row.host_id}-${row.ifname}-${row.srcaddr}-${row.srcport}-${row.dstaddr}-${row.dstport}-${row.window_start}-${index}`}
+                          {...rowProps(row, rowLabel(row))}
                         >
                           <td>{formatDateTime(row.window_start)}</td>
                           <td>
@@ -290,6 +351,7 @@ export function LiveFlowsPage() {
           </Card>
         </div>
       </Block>
+      <CopyToast state={copyState} label={copyLabel} />
     </PageShell>
   )
 }
