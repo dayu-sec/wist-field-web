@@ -1,14 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { HostProcessTopologyGraph } from '@dayu-sec/wist-atlas-graph'
+// 只引 VPC 图这一支：`/ui` 桶入口会带上 cytoscape，把拓扑页的懒加载拆坏。
+import NetworkDomainDiagram from '@dayu-sec/wist-atlas-graph/network-domain'
+import '@dayu-sec/wist-atlas-graph/styles.css'
 import {
   ApiError,
   getAtlasHosts,
   getElasticIps,
   getNetworkDomains,
+  getNetworkDomainTopology,
   type AtlasHostItem,
   type ElasticIpItem,
   type NetworkDomainItem,
   type NetworkSegmentItem,
 } from '../api'
+import { useAppTheme } from '../theme'
 import { formatRelativeTime } from '../format'
 import {
   Badge,
@@ -212,11 +218,52 @@ export function NetworkPage({
   onSection: (section: NetworkSection) => void
   onOpenTopology: (target: { networkId?: string; hostId?: string }) => void
 }) {
+  const theme = useAppTheme()
   const [domains, setDomains] = useState<NetworkDomainItem[] | null>(null)
   const [ips, setIps] = useState<ElasticIpItem[] | null>(null)
   const [hosts, setHosts] = useState<AtlasHostItem[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+
+  // VPC 网络/设备图：一次只展开一个 VPC，避免多张大图同时挂载。
+  const [graphDomain, setGraphDomain] = useState<NetworkDomainItem | null>(null)
+  const [graph, setGraph] = useState<HostProcessTopologyGraph | null>(null)
+  const [graphLoading, setGraphLoading] = useState(false)
+  const [graphError, setGraphError] = useState<string | null>(null)
+  // 图内选中态：单击高亮、双击进入（否则卡片点了没有任何反馈）。
+  const [graphSelectedNodeId, setGraphSelectedNodeId] = useState<string | null>(null)
+  // 快速连点两个 VPC 时，先发的请求可能后回；只认最后一次点击。
+  const graphRequestRef = useRef<string | null>(null)
+
+  const toggleGraph = useCallback(
+    (domain: NetworkDomainItem) => {
+      if (graphDomain?.id === domain.id) {
+        graphRequestRef.current = null
+        setGraphDomain(null)
+        setGraph(null)
+        setGraphError(null)
+        setGraphSelectedNodeId(null)
+        return
+      }
+      graphRequestRef.current = domain.id
+      setGraphDomain(domain)
+      setGraph(null)
+      setGraphError(null)
+      setGraphSelectedNodeId(null)
+      setGraphLoading(true)
+      void getNetworkDomainTopology(domain.id)
+        .then((value) => {
+          if (graphRequestRef.current === domain.id) setGraph(value)
+        })
+        .catch((err) => {
+          if (graphRequestRef.current === domain.id) setGraphError(errorText(err))
+        })
+        .finally(() => {
+          if (graphRequestRef.current === domain.id) setGraphLoading(false)
+        })
+    },
+    [graphDomain],
+  )
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -428,11 +475,17 @@ export function NetworkPage({
                                 <th>子网</th>
                                 <th>主机</th>
                                 <th>云侧 id</th>
+                                <th />
                               </tr>
                             </thead>
                             <tbody>
                               {model.cloudUsed.map((domain) => (
-                                <DomainRow key={domain.id} domain={domain} />
+                                <DomainRow
+                                  key={domain.id}
+                                  domain={domain}
+                                  graphActive={graphDomain?.id === domain.id}
+                                  onToggleGraph={toggleGraph}
+                                />
                               ))}
                             </tbody>
                           </table>
@@ -452,7 +505,12 @@ export function NetworkPage({
                               <table className="table">
                                 <tbody>
                                   {model.cloudUnused.map((domain) => (
-                                    <DomainRow key={domain.id} domain={domain} />
+                                    <DomainRow
+                                      key={domain.id}
+                                      domain={domain}
+                                      graphActive={graphDomain?.id === domain.id}
+                                      onToggleGraph={toggleGraph}
+                                    />
                                   ))}
                                 </tbody>
                               </table>
@@ -477,7 +535,12 @@ export function NetworkPage({
                             <table className="table">
                               <tbody>
                                 {model.edgeDomains.map((domain) => (
-                                  <DomainRow key={domain.id} domain={domain} />
+                                  <DomainRow
+                                    key={domain.id}
+                                    domain={domain}
+                                    graphActive={graphDomain?.id === domain.id}
+                                    onToggleGraph={toggleGraph}
+                                  />
                                 ))}
                               </tbody>
                             </table>
@@ -487,6 +550,41 @@ export function NetworkPage({
                     ) : null}
                   </>
                 )}
+
+                {graphDomain ? (
+                  <div className="stack" style={{ marginTop: 16 }}>
+                    <div className="statusline">
+                      <span className="statusline__label">拓扑</span>
+                      <Badge tone="gray">{graphDomain.name}</Badge>
+                      <span className="statusline__note">
+                        VPC → 子网 → 主机 → 公网 IP（双击主机进入进程/服务视图）
+                      </span>
+                      <button
+                        type="button"
+                        className="button button--ghost button--sm"
+                        onClick={() => toggleGraph(graphDomain)}
+                      >
+                        收起
+                      </button>
+                    </div>
+                    {graphError ? <ErrorBanner>{graphError}</ErrorBanner> : null}
+                    {graphLoading ? <p className="muted">正在读取拓扑…</p> : null}
+                    {graph ? (
+                      <div style={{ height: 560, display: 'flex' }}>
+                        <NetworkDomainDiagram
+                          graph={graph}
+                          theme={theme}
+                          selectedNodeId={graphSelectedNodeId}
+                          onSelectNode={setGraphSelectedNodeId}
+                          onOpenHost={(hostObjectId) => onOpenTopology({ hostId: hostObjectId })}
+                          onOpenNetwork={(segmentObjectId) =>
+                            onOpenTopology({ networkId: segmentObjectId })
+                          }
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
               </Card>
             ) : null}
 
@@ -616,7 +714,15 @@ export function NetworkPage({
 }
 
 /** 一个 VPC 一行：地址规划看的就是这一格 —— 一段 CIDR、多少个容器层子网、多少台机。 */
-function DomainRow({ domain }: { domain: NetworkDomainItem }) {
+function DomainRow({
+  domain,
+  graphActive,
+  onToggleGraph,
+}: {
+  domain: NetworkDomainItem
+  graphActive: boolean
+  onToggleGraph: (domain: NetworkDomainItem) => void
+}) {
   return (
     <tr>
       <td>
@@ -633,6 +739,15 @@ function DomainRow({ domain }: { domain: NetworkDomainItem }) {
       <td>{domainHosts(domain)} 台机</td>
       <td>
         <Mono>{domain.externalRef ?? '—'}</Mono>
+      </td>
+      <td>
+        <button
+          type="button"
+          className={`button button--sm ${graphActive ? 'button--primary' : 'button--ghost'}`}
+          onClick={() => onToggleGraph(domain)}
+        >
+          {graphActive ? '收起拓扑' : '拓扑'}
+        </button>
       </td>
     </tr>
   )

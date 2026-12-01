@@ -4,6 +4,7 @@
 // 这个文件不持有任何**服务**凭据（证据服务的证书、COS 的密钥都不在这里）。
 // 唯一的凭据是操作员自己的访问令牌（`wcr_…`），由 `auth.ts` 管，进 `Authorization` 头。
 
+import type { HostProcessTopologyGraph } from '@dayu-sec/wist-atlas-graph'
 import { getToken, notifyTenantRejected, notifyUnauthorized } from './auth'
 import { withTenant } from './tenant'
 
@@ -781,6 +782,21 @@ export interface AtlasHostItem {
   /** 最近一次（云侧或端侧的）库存观测时间；没有就是 null。 */
   lastInventoryAt: string | null
   stale: boolean
+}
+
+/**
+ * 一个 VPC 的网络/设备图：VPC → 子网 → 主机 + 绑在主机上的公网 IP。
+ *
+ * 与列表接口的区别：列表给的是「有哪些」，这张图给的是「谁在哪个子网、谁有公网入口」。
+ * 退役对象不上图（后端已按 `stale_at` 过滤）。
+ */
+export async function getNetworkDomainTopology(
+  domainId: string,
+): Promise<HostProcessTopologyGraph> {
+  const body = await request<AtlasEnvelope<HostProcessTopologyGraph>>(
+    `/api/atlas/topology/network-domain/${domainId}`,
+  )
+  return unwrapAtlas(body)
 }
 
 /** 主机列表：网络资产页用它算「云侧最近观测 / 端侧最近上报」。 */
