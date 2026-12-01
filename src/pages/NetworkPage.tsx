@@ -181,10 +181,11 @@ function ProvenanceBadge({
   return <Badge tone={cloud ? 'green' : 'gray'}>{cloud ? '云采集' : '端侧发现'}</Badge>
 }
 
-type NetworkSection = 'vpc' | 'subnets' | 'ips' | 'idle'
+type NetworkSection = 'vpc' | 'topology' | 'subnets' | 'ips' | 'idle'
 
 const SECTIONS: { id: NetworkSection; label: string }[] = [
   { id: 'vpc', label: 'VPC' },
+  { id: 'topology', label: '拓扑' },
   { id: 'subnets', label: '子网' },
   { id: 'ips', label: '公网 IP' },
   { id: 'idle', label: '闲置地址' },
@@ -235,34 +236,49 @@ export function NetworkPage({
   // 快速连点两个 VPC 时，先发的请求可能后回；只认最后一次点击。
   const graphRequestRef = useRef<string | null>(null)
 
-  const toggleGraph = useCallback(
+  const selectDomain = useCallback((domain: NetworkDomainItem) => {
+    graphRequestRef.current = domain.id
+    setGraphDomain(domain)
+    setGraph(null)
+    setGraphError(null)
+    setGraphSelectedNodeId(null)
+    setGraphLoading(true)
+    void getNetworkDomainTopology(domain.id)
+      .then((value) => {
+        if (graphRequestRef.current === domain.id) setGraph(value)
+      })
+      .catch((err) => {
+        if (graphRequestRef.current === domain.id) setGraphError(errorText(err))
+      })
+      .finally(() => {
+        if (graphRequestRef.current === domain.id) setGraphLoading(false)
+      })
+  }, [])
+
+  // 刷新列表时把当前图也刷新（不先清空，避免闪一下）。
+  const refreshGraph = useCallback(() => {
+    const domain = graphDomain
+    if (!domain) return
+    graphRequestRef.current = domain.id
+    void getNetworkDomainTopology(domain.id)
+      .then((value) => {
+        if (graphRequestRef.current === domain.id) {
+          setGraph(value)
+          setGraphError(null)
+        }
+      })
+      .catch((err) => {
+        if (graphRequestRef.current === domain.id) setGraphError(errorText(err))
+      })
+  }, [graphDomain])
+
+  // VPC 表的「拓扑」按钮：选中该 VPC 并切到独立拓扑 tab。
+  const openTopology = useCallback(
     (domain: NetworkDomainItem) => {
-      if (graphDomain?.id === domain.id) {
-        graphRequestRef.current = null
-        setGraphDomain(null)
-        setGraph(null)
-        setGraphError(null)
-        setGraphSelectedNodeId(null)
-        return
-      }
-      graphRequestRef.current = domain.id
-      setGraphDomain(domain)
-      setGraph(null)
-      setGraphError(null)
-      setGraphSelectedNodeId(null)
-      setGraphLoading(true)
-      void getNetworkDomainTopology(domain.id)
-        .then((value) => {
-          if (graphRequestRef.current === domain.id) setGraph(value)
-        })
-        .catch((err) => {
-          if (graphRequestRef.current === domain.id) setGraphError(errorText(err))
-        })
-        .finally(() => {
-          if (graphRequestRef.current === domain.id) setGraphLoading(false)
-        })
+      selectDomain(domain)
+      onSection('topology')
     },
-    [graphDomain],
+    [selectDomain, onSection],
   )
 
   const load = useCallback(async () => {
@@ -358,6 +374,20 @@ export function NetworkPage({
   // 闲置是「只有云侧明确说未绑定」的那批；状态未知的留在公网 IP 里，不在这里报账。
   const idleIps = (ips ?? []).filter(isIdle)
 
+  // 直接进「拓扑」tab（刷新 / 分享）时默认选第一个有主机的云 VPC。
+  useEffect(() => {
+    if (active !== 'topology' || graphDomain) return
+    const first = model.cloudUsed[0] ?? model.cloudDomains[0] ?? model.edgeDomains[0]
+    if (first) selectDomain(first)
+  }, [active, graphDomain, model, selectDomain])
+
+  // 拓扑 tab 驻留时，图跟页面一起 60s 刷新一次（不闪、不清空）。
+  useEffect(() => {
+    if (active !== 'topology' || !graphDomain) return
+    const timer = window.setInterval(refreshGraph, REFRESH_MS)
+    return () => window.clearInterval(timer)
+  }, [active, graphDomain, refreshGraph])
+
   // tab 的副标题兼一眼摘要：原来四张统计卡上的数字挪到这里，跟着 tab 一起出现。
   const hints: Record<NetworkSection, string> = {
     vpc: domains
@@ -374,6 +404,9 @@ export function NetworkPage({
         ? '0 个 · 没有白付的地址'
         : `${model.idleCount} 个 · 每小时都在计费`
       : '未绑定的地址按小时计费',
+    topology: graphDomain
+      ? `${graphDomain.name} · ${graphDomain.cidr ?? '—'}`
+      : 'VPC → 子网 → 主机 → 公网 IP',
   }
 
   const accounts =
@@ -403,7 +436,10 @@ export function NetworkPage({
         <button
           type="button"
           className="button button--ghost button--sm"
-          onClick={() => void load()}
+          onClick={() => {
+            void load()
+            refreshGraph()
+          }}
           disabled={loading}
         >
           {loading ? '同步中…' : '刷新'}
@@ -484,7 +520,7 @@ export function NetworkPage({
                                   key={domain.id}
                                   domain={domain}
                                   graphActive={graphDomain?.id === domain.id}
-                                  onToggleGraph={toggleGraph}
+                                  onOpenGraph={openTopology}
                                 />
                               ))}
                             </tbody>
@@ -509,7 +545,7 @@ export function NetworkPage({
                                       key={domain.id}
                                       domain={domain}
                                       graphActive={graphDomain?.id === domain.id}
-                                      onToggleGraph={toggleGraph}
+                                      onOpenGraph={openTopology}
                                     />
                                   ))}
                                 </tbody>
@@ -539,7 +575,7 @@ export function NetworkPage({
                                     key={domain.id}
                                     domain={domain}
                                     graphActive={graphDomain?.id === domain.id}
-                                    onToggleGraph={toggleGraph}
+                                    onOpenGraph={openTopology}
                                   />
                                 ))}
                               </tbody>
@@ -551,26 +587,57 @@ export function NetworkPage({
                   </>
                 )}
 
-                {graphDomain ? (
-                  <div className="stack" style={{ marginTop: 16 }}>
-                    <div className="statusline">
-                      <span className="statusline__label">拓扑</span>
-                      <Badge tone="gray">{graphDomain.name}</Badge>
-                      <span className="statusline__note">
-                        VPC → 子网 → 主机 → 公网 IP（双击主机进入进程/服务视图）
-                      </span>
-                      <button
-                        type="button"
-                        className="button button--ghost button--sm"
-                        onClick={() => toggleGraph(graphDomain)}
-                      >
-                        收起
-                      </button>
-                    </div>
+              </Card>
+            ) : null}
+
+            {active === 'topology' ? (
+              <Card
+                title="VPC 拓扑"
+                subtitle="一个地址空间里的子网与设备：VPC 框 → 子网泳道 → 主机块。双击主机进入进程/服务视图，点子网名进入网段视图。"
+                aside={
+                  <select
+                    value={graphDomain?.id ?? ''}
+                    onChange={(event) => {
+                      const next = [...model.cloudDomains, ...model.edgeDomains].find(
+                        (domain) => domain.id === event.target.value,
+                      )
+                      if (next) selectDomain(next)
+                    }}
+                    aria-label="选择 VPC"
+                  >
+                    <option value="" disabled>
+                      选择 VPC
+                    </option>
+                    {model.cloudDomains.map((domain) => (
+                      <option key={domain.id} value={domain.id}>
+                        {domain.name} · {domain.cidr ?? '—'}
+                      </option>
+                    ))}
+                    {model.edgeDomains.length > 0 ? (
+                      <optgroup label="端侧发现（非 VPC）">
+                        {model.edgeDomains.map((domain) => (
+                          <option key={domain.id} value={domain.id}>
+                            {domain.name} · 观测网段
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                  </select>
+                }
+              >
+                {domains === null ? (
+                  <p className="muted">{loading ? '正在读取…' : '尚未读取'}</p>
+                ) : model.cloudDomains.length + model.edgeDomains.length === 0 ? (
+                  <Empty
+                    title="还没有可展示的网络域"
+                    hint="云侧 VPC 由 wist-harvest 采集；端侧发现的主机网段会落在 default 兜底域下。"
+                  />
+                ) : (
+                  <>
                     {graphError ? <ErrorBanner>{graphError}</ErrorBanner> : null}
                     {graphLoading ? <p className="muted">正在读取拓扑…</p> : null}
                     {graph ? (
-                      <div style={{ height: 560, display: 'flex' }}>
+                      <div style={{ height: 'calc(100vh - 360px)', minHeight: 520, display: 'flex' }}>
                         <NetworkDomainDiagram
                           graph={graph}
                           theme={theme}
@@ -583,8 +650,8 @@ export function NetworkPage({
                         />
                       </div>
                     ) : null}
-                  </div>
-                ) : null}
+                  </>
+                )}
               </Card>
             ) : null}
 
@@ -717,11 +784,11 @@ export function NetworkPage({
 function DomainRow({
   domain,
   graphActive,
-  onToggleGraph,
+  onOpenGraph,
 }: {
   domain: NetworkDomainItem
   graphActive: boolean
-  onToggleGraph: (domain: NetworkDomainItem) => void
+  onOpenGraph: (domain: NetworkDomainItem) => void
 }) {
   return (
     <tr>
@@ -744,9 +811,9 @@ function DomainRow({
         <button
           type="button"
           className={`button button--sm ${graphActive ? 'button--primary' : 'button--ghost'}`}
-          onClick={() => onToggleGraph(domain)}
+          onClick={() => onOpenGraph(domain)}
         >
-          {graphActive ? '收起拓扑' : '拓扑'}
+          拓扑
         </button>
       </td>
     </tr>
