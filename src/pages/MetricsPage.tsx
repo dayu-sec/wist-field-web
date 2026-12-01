@@ -17,7 +17,6 @@ import {
   Card,
   Empty,
   ErrorBanner,
-  InfoBanner,
   PageShell,
   type BadgeTone,
 } from '../components/ui'
@@ -873,7 +872,7 @@ export function MetricsPage() {
   return (
     <PageShell
       title="运行指标"
-      summary="三层看这一片：主机 → 服务 → 中间件。先回答「哪台 / 哪套不对」，指标的原始清单放在最后一节。读数来自计算区自己的 VictoriaMetrics（CONSOLE_VM_ENDPOINT），30 秒刷新一次。"
+      summary="主机 → 服务 → 中间件三层；每 30 秒从计算区 VictoriaMetrics 刷一次。"
       actions={
         <button
           type="button"
@@ -902,7 +901,7 @@ export function MetricsPage() {
             <Card title="主机">
               <Empty
                 title="还没有 agent 指标"
-                hint="场是由采样重建的：数据面的 wparse 要把 `agent-metrics` 分组镜像到 `CONSOLE_VM_ENDPOINT`；只写网关栈那份时，这里会一直是空的。"
+                hint="数据面的 wparse 要把 `agent-metrics` 分组镜像到 `CONSOLE_VM_ENDPOINT`，否则这里一直是空的。"
               />
             </Card>
           ) : null}
@@ -1117,7 +1116,7 @@ export function MetricsPage() {
           {overview ? (
             <Card
               title="指标统计"
-              subtitle="「数据到底写进来了没有」：指标名、序列数、采集侧自己的开销。排查用，不是日常看的读数。"
+              subtitle="写入自检：指标名、序列数、采集侧开销。"
               aside={<Badge tone="gray">{overview.totals.names} 个指标 · {overview.totals.series} 序列</Badge>}
             >
               <div className="metrics">
@@ -1226,12 +1225,6 @@ export function MetricsPage() {
               ) : null}
             </Card>
           ) : null}
-
-          <InfoBanner tone="info">
-            两份 VictoriaMetrics 互不聚合：网关栈那份给控制面观测页（含引擎 / 管道统计
-            <code className="mono"> wparse_*</code>），这一份只收数据面临摹的 agent 采集指标。
-            所以这里的序列数少于网关栈是正常的，缺的正是引擎统计。
-          </InfoBanner>
         </div>
       </Block>
     </PageShell>

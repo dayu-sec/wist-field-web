@@ -1040,6 +1040,13 @@ a:focus-visible {
   gap: 14px;
 }
 
+/* 只放一个数字的指标条：没有副说明行，卡就不用撑到 104px 高。 */
+.metrics--compact .metric {
+  gap: 4px;
+  min-height: 82px;
+  padding: 13px 16px;
+}
+
 .metric {
   display: flex;
   flex-direction: column;

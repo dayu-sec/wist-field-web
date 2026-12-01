@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, listFlows, type FlowRow } from '../api'
-import { Badge, Block, Card, CopyToast, Empty, ErrorBanner, InfoBanner, PageShell } from '../components/ui'
+import { Badge, Block, Card, CopyToast, Empty, ErrorBanner, PageShell } from '../components/ui'
 import { useCopyRow } from '../copy'
 import { parseExclude } from '../flowFilters'
 import { formatBytes, formatDateTime } from '../format'
@@ -49,10 +49,6 @@ const BYTES_FILTERS: { value: string; label: string }[] = [
 
 function windowSeconds(id: WindowId): number {
   return WINDOWS.find((item) => item.id === id)?.seconds ?? 900
-}
-
-function windowLabel(id: WindowId): string {
-  return WINDOWS.find((item) => item.id === id)?.label ?? '最近 15 分钟'
 }
 
 function endpoint(address: string, port: string): string {
@@ -142,7 +138,7 @@ export function LiveFlowsPage() {
   return (
     <PageShell
       title="实时流量"
-      summary="最近一段时间的五元组窗口记录，自动刷新；用于快速确认「现在有没有流量进来」。"
+      summary="五元组窗口记录，每 10 秒自动刷新；只保留一端是公网地址的连接。"
       actions={
         <button type="button" className="button button--ghost" onClick={() => void load()} disabled={loading}>
           {loading ? '刷新中…' : '立即刷新'}
@@ -151,20 +147,12 @@ export function LiveFlowsPage() {
     >
       <Block wide>
         <div className="stack">
-          <InfoBanner>
-            口径与「主机流量」页一致：<strong>只保留一端是公网地址的连接</strong>，内网东西向在聚合前丢弃。
-          </InfoBanner>
-
-          <div className="metrics">
+          <div className="metrics metrics--compact">
             <div className="metric">
               <span className="metric__label">本窗口记录</span>
               <span className="metric__value">
                 {rows ? rows.length : '—'}
                 <span className="metric__unit">条</span>
-              </span>
-              <span className="metric__hint">
-                {windowLabel(windowId)}，最多 500 条
-                {excluded.length > 0 ? ` · 已排除 ${excluded.length} 个地址` : ''}
               </span>
             </div>
             <div className="metric">
@@ -173,28 +161,22 @@ export function LiveFlowsPage() {
                 {rows ? hostCount : '—'}
                 <span className="metric__unit">台</span>
               </span>
-              <span className="metric__hint">按 host_id 去重</span>
             </div>
             <div className="metric">
               <span className="metric__label">最新一条</span>
               <span className="metric__value metric__value--small">
                 {newest ? formatDateTime(newest) : '—'}
               </span>
-              <span className="metric__hint">窗口起点（本地时间）</span>
             </div>
             <div className="metric">
               <span className="metric__label">最近刷新</span>
               <span className="metric__value metric__value--small">
                 {lastLoadedAt ? formatDateTime(lastLoadedAt.toISOString()) : '—'}
               </span>
-              <span className="metric__hint">{auto ? '每 10 秒自动刷新' : '自动刷新已关闭'}</span>
             </div>
           </div>
 
-          <Card
-            title="流量记录"
-            subtitle="筛选（协议 / 方向 / 字节 / 排除 IP）都由服务端过滤，条件变化立即重新查询；点任意一行可复制该行 JSON。"
-          >
+          <Card title="流量记录" subtitle="点任意一行可复制该行 JSON。">
             <div className="filter-bar">
               <label className="filter-field">
                 <span className="field__label">窗口</span>
@@ -278,11 +260,11 @@ export function LiveFlowsPage() {
 
             {rows && rows.length === 0 ? (
               <Empty
-                title="这个时间窗内没有流记录"
+                title="窗口内没有流记录"
                 hint={
                   excluded.length > 0
-                    ? `可能都命中了排除条件（${excluded.join('、')}）。清空输入框即可恢复。`
-                    : '数据来自证据服务的 flow_window。没有记录要么是窗口内确实没有公网流量，要么是数据面还没把 flow 投递进来。'
+                    ? `可能都命中了排除条件（${excluded.join('、')}），清空输入框即可恢复。`
+                    : '数据面还没把 flow 投递进来，或者窗口内确实没有公网流量。'
                 }
               />
             ) : null}

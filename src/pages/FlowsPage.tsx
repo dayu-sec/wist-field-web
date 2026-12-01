@@ -6,7 +6,7 @@ import {
   type FlowPeerRow,
   type FlowRow,
 } from '../api'
-import { Badge, Block, Card, CopyToast, Empty, ErrorBanner, InfoBanner, PageShell } from '../components/ui'
+import { Badge, Block, Card, CopyToast, Empty, ErrorBanner, PageShell } from '../components/ui'
 import { useCopyRow } from '../copy'
 import { formatBytes, formatDateTime } from '../format'
 
@@ -199,7 +199,7 @@ export function FlowsPage() {
   return (
     <PageShell
       title="主机流量"
-      summary="端侧采集的五元组窗口记录：按主机看时间线，或按对端地址反查「谁连过它」。"
+      summary="端侧五元组窗口记录：只采一端是公网的连接；按主机看时间线，或按对端 IP 反查。"
       actions={
         <button type="button" className="button button--ghost" onClick={submit} disabled={loading}>
           {loading ? '查询中…' : '刷新'}
@@ -208,16 +208,9 @@ export function FlowsPage() {
     >
       <Block wide>
         <div className="stack">
-          <InfoBanner>
-            采集口径：<strong>只保留一端是公网地址的连接</strong>（入站与出站都算），
-            内网东西向在聚合前就丢弃。所以一台只跑内网流量、或压根没人访问的机器，
-            「一条记录都没有」是<strong>正常结果，不是采集故障</strong>。
-            数据延迟 = 数据面批处理（数百毫秒）+ 一次投递。
-          </InfoBanner>
-
           <Card
             title="按主机看流量"
-            subtitle="时间窗在点「查询」时锁定，翻页沿用同一个窗；点任意一行可复制该行 JSON。"
+            subtitle="时间窗在点「查询」时锁定；点任意一行可复制该行 JSON。"
           >
             <form
               className="filter-bar"
@@ -314,8 +307,8 @@ export function FlowsPage() {
 
             {rows && rows.length === 0 ? (
               <Empty
-                title="这个时间窗内没有流记录"
-                hint="口径只采「一端是公网」的连接：只有内网东西向的主机持续没有记录是正常的。要确认采集是否在跑，看主机上 agentd 的 flows.status（sent / filtered）。"
+                title="窗口内没有流记录"
+                hint="只采「一端是公网」的连接，只有内网流量的主机没有记录是正常的；要确认采集在跑，看主机上 agentd 的 flows.status。"
               />
             ) : null}
 
@@ -416,7 +409,7 @@ export function FlowsPage() {
 
           <Card
             title="谁连过这个地址"
-            subtitle="按对端 IP 反查：入站看对方是源、出站看对方是宿，两侧分别汇总；点任意一行可复制该行 JSON。"
+            subtitle="按对端 IP 反查：入站看对方是源、出站看对方是宿，两侧分别汇总。"
           >
             <form
               className="filter-bar"
@@ -469,7 +462,7 @@ export function FlowsPage() {
             {peerHosts && peerHosts.length === 0 ? (
               <Empty
                 title="没有主机与这个地址通过流量"
-                hint="可能确实没连接；也可能是被采集口径过滤掉了（只采一端是公网的连接）。"
+                hint="可能确实没连接，也可能被采集口径过滤掉了。"
               />
             ) : null}
 
