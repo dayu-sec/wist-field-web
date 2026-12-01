@@ -416,20 +416,23 @@ export function NetworkPage({
 
   // 「云端到底有没有数据、harvest 还在不在跑」：用云账号的行（主机 / EIP）的最近观测时间回答。
   // 没有云主机也没有云 EIP 时，明确写「未入库」，而不是显示一个看起来正常的「—」。
+  // 这组数字原来是一个独立的「数据来源」条，现在并进标题下的一行摘要：省一整行高度，
+  // 计数细节在各自 tab 的副标题里已经有了，这里只留「来源 + 规模 + 新鲜度」。
   const cloudSource = model.cloudEmpty
     ? '暂无云资产（wist-harvest 未写入 atlas）'
-    : `${model.cloudDomains.length} VPC · ${model.cloudSegments.length} 子网 · ${model.cloudHosts.length} 云主机 · 最近 ${formatRelativeTime(model.lastCloudAt)}`
-  const edgeSource = `${model.edgeHosts.length} 台 · 最近 ${formatRelativeTime(model.lastEdgeAt)}`
+    : `${model.cloudDomains.length} VPC · ${model.cloudSegments.length} 子网 · ${model.cloudHosts.length} 云主机 · ${formatRelativeTime(model.lastCloudAt)}`
+  const edgeSource = `${model.edgeHosts.length} 台 · ${formatRelativeTime(model.lastEdgeAt)}`
 
   return (
     <PageShell
       title="网络资产"
       summary={
         <>
-          VPC / 子网与弹性公网 IP：云账号资产由 wist-harvest 采集，端侧观测到的地址段单独列出、不计入子网。{' '}
-          <span className="muted">
-            空子网是占着不用的 CIDR，闲置公网 IP 照样按小时计费 —— 这两类各自一个 tab。
+          <span className="page-summary__key">云采集</span> {cloudSource}
+          <span className="page-summary__sep" aria-hidden="true">
+            ｜
           </span>
+          <span className="page-summary__key">端侧发现</span> {edgeSource}
         </>
       }
       actions={
@@ -450,14 +453,6 @@ export function NetworkPage({
 
       <Block wide>
         <div className="stack">
-          <div className="statusline">
-            <span className="statusline__label">数据来源</span>
-            <Badge tone={model.cloudEmpty ? 'gray' : 'green'}>云采集</Badge>
-            <span className="statusline__note">{cloudSource}</span>
-            <Badge tone="gray">端侧发现</Badge>
-            <span className="statusline__note">{edgeSource}</span>
-          </div>
-
           <div className="tabs" role="tablist" aria-label="网络资产视图">
             {SECTIONS.map((item) => (
               <button

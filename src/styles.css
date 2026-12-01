@@ -711,6 +711,17 @@ a:focus-visible {
   font-weight: 700;
 }
 
+/* 摘要里按「数据来源」分组的写法：来源名加粗、组间一根浅竖线，保证压成一行也读得清。 */
+.page-summary__key {
+  color: var(--text-2);
+  font-weight: 700;
+}
+
+.page-summary__sep {
+  margin: 0 9px;
+  color: var(--border-strong);
+}
+
 .page-actions {
   display: flex;
   flex: 0 0 auto;
