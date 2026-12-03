@@ -967,6 +967,11 @@ a:focus-visible {
   line-height: 1.45;
 }
 
+/* 「读取失败」的原因用告警色：它和「确实没收到」不是一回事，不能一起变灰。 */
+.ingest-card__note--crit {
+  color: var(--crit);
+}
+
 .statusline__label {
   color: var(--text);
   font-size: 13.5px;
@@ -2275,6 +2280,36 @@ a:focus-visible {
   font-weight: 600;
 }
 
+/* 当前生效的筛选条件：只描述“为什么列表被缩小”，并给一个一键还原。 */
+.filter-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.filter-summary__label {
+  color: var(--text-3);
+  font-weight: 600;
+}
+
+.filter-summary__items {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-2);
+}
+
+.filter-summary .button {
+  margin-left: auto;
+}
+
 .stack-inline {
   display: inline-flex;
   flex-wrap: wrap;
@@ -2987,4 +3022,34 @@ a:focus-visible {
 
 .mw-dot--crit {
   color: var(--crit);
+}
+
+/* 拓扑页的「待退役」入口条：只在有候选时占一行，不挤压画布。 */
+.retire-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 0;
+}
+
+.retire-hint__banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* 表格里的主机名做成可点击（跳到拓扑），但不做成按钮那种块状。 */
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--info);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
 }

@@ -7,6 +7,7 @@ export type Tab =
   | 'overview'
   | 'evidence'
   | 'topology'
+  | 'retirement'
   | 'network'
   | 'software'
   | 'flows'
@@ -35,6 +36,7 @@ const TAB_LABELS: Record<Tab, string> = {
   overview: '概览',
   evidence: '证据',
   topology: '资产拓扑',
+  retirement: '资产退役',
   network: '网络资产',
   software: '软件资产',
   flows: '主机流量',
@@ -56,6 +58,7 @@ const NAV_MAIN: { tab: Tab; icon: ReactNode }[] = [
   { tab: 'overview', icon: <IconOverview /> },
   { tab: 'evidence', icon: <IconEvidence /> },
   { tab: 'topology', icon: <IconTopology /> },
+  { tab: 'retirement', icon: <IconRetirement /> },
   { tab: 'network', icon: <IconNetwork /> },
   { tab: 'software', icon: <IconSoftware /> },
   { tab: 'flows', icon: <IconFlows /> },
@@ -120,6 +123,18 @@ function IconTopology() {
       <circle cx="3" cy="12.4" r="1.8" fill="none" stroke="currentColor" strokeWidth="1.4" />
       <circle cx="13" cy="12.4" r="1.8" fill="none" stroke="currentColor" strokeWidth="1.4" />
       <path d="M7.2 4.2 3.6 10.9M8.8 4.2l3.6 6.7M4.8 12.4h6.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 资产退役：一台主机 + 一个向外的归档箭头。 */
+function IconRetirement() {
+  return (
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+      <rect x="1.8" y="2.4" width="7.2" height="5.2" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M3.6 5h3.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M1.8 12.2h7.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M10.4 7.4h3.4M12.2 5.6l1.8 1.8-1.8 1.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }

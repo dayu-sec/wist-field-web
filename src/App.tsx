@@ -21,6 +21,7 @@ import { PlaceholderPage } from './pages/PlaceholderPage'
 import { IngestPage } from './pages/IngestPage'
 import { MetricsPage } from './pages/MetricsPage'
 import { NetworkPage } from './pages/NetworkPage'
+import { RetirementPage } from './pages/RetirementPage'
 import { SoftwarePage } from './pages/SoftwarePage'
 
 // 拓扑画布带 cytoscape（~200KB gzip）：只有进这一页才加载，别拖慢首屏。
@@ -32,6 +33,7 @@ const TABS: Tab[] = [
   'overview',
   'evidence',
   'topology',
+  'retirement',
   'network',
   'software',
   'flows',
@@ -278,8 +280,13 @@ export default function App() {
           <TopologyPage
             networkId={route.query.get('network') ?? undefined}
             hostId={route.query.get('host') ?? undefined}
+            onOpenRetirement={() => navigate('/retirement')}
           />
         </Suspense>
+      ) : null}
+
+      {route.tab === 'retirement' ? (
+        <RetirementPage onOpenHost={(hostId) => navigate(`/topology?host=${hostId}`)} />
       ) : null}
 
       {route.tab === 'network' ? (

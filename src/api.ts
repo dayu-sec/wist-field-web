@@ -6,6 +6,7 @@
 
 import type { HostProcessTopologyGraph } from '@dayu-sec/wist-atlas-graph'
 import { getToken, notifyTenantRejected, notifyUnauthorized } from './auth'
+import { hostListPath, retireHostPath, type HostLifecycle } from './hostLifecycle'
 import { withTenant } from './tenant'
 
 /** 每个数据源的可用状态。`not_configured` 不是错误 —— 是「这个域还没接」。 */
@@ -782,6 +783,14 @@ export interface AtlasHostItem {
   /** 最近一次（云侧或端侧的）库存观测时间；没有就是 null。 */
   lastInventoryAt: string | null
   stale: boolean
+  /** 退役时间（`staleAt`）；未退役为 null。 */
+  staleAt: string | null
+  /**
+   * 退役候选：未退役，且长期（服务端定为 3 天）没有任何来源刷新。
+   *
+   * 阈值由服务端定，前端不要拿 `lastInventoryAt` 再算一遍。
+   */
+  unobserved: boolean
 }
 
 /**
@@ -799,12 +808,25 @@ export async function getNetworkDomainTopology(
   return unwrapAtlas(body)
 }
 
+/** 主机列表的生命周期口径。闭集，与服务端 `lifecycle` 参数一一对应。 */
+export type { HostLifecycle } from './hostLifecycle'
+
 /** 主机列表：网络资产页用它算「云侧最近观测 / 端侧最近上报」。 */
-export async function getAtlasHosts(): Promise<AtlasHostItem[]> {
-  const body = await request<AtlasEnvelope<{ hosts: AtlasHostItem[] }>>(
-    '/api/atlas/hosts?limit=500',
-  )
+export async function getAtlasHosts(lifecycle?: HostLifecycle): Promise<AtlasHostItem[]> {
+  const body = await request<AtlasEnvelope<{ hosts: AtlasHostItem[] }>>(hostListPath(lifecycle))
   return unwrapAtlas(body).hosts
+}
+
+/**
+ * 人工确认退役：用于「既不在 agent 上报、也不在云资产快照里」的主机。
+ *
+ * 幂等；退役后若采集再次看到这台机会自动复活（与云侧自动退役同一语义）。
+ * 服务端会拒绝仍在被观测的主机（409），所以调用方不用再判一遍。
+ */
+export async function retireHost(hostId: string): Promise<void> {
+  await request<AtlasEnvelope<unknown>>(retireHostPath(hostId), {
+    method: 'POST',
+  })
 }
 
 // ---------------------------------------------------------------------------

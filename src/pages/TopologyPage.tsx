@@ -5,6 +5,7 @@ import '@dayu-sec/wist-atlas-graph/styles.css'
 import { getToken } from '../auth'
 import { withTenant } from '../tenant'
 import { useAppTheme } from '../theme'
+import { RetireHint } from '../components/RetireHint'
 
 /**
  * 资产拓扑：**组件化嵌画布**，不再 iframe 整个 atlas。
@@ -16,11 +17,14 @@ import { useAppTheme } from '../theme'
 export function TopologyPage({
   networkId,
   hostId,
+  onOpenRetirement,
 }: {
   /** 从「网络资产」页跳过来时带的定位目标：网段（看这个子网里有哪些机器）。 */
   networkId?: string
   /** 或者直接定位一台主机。 */
   hostId?: string
+  /** 打开独立的「资产退役」页：画布这里只给入口，不内嵌列表。 */
+  onOpenRetirement?: () => void
 } = {}) {
   const theme = useAppTheme()
 
@@ -102,6 +106,9 @@ export function TopologyPage({
           {view.loading ? '同步中…' : '刷新'}
         </button>
       </div>
+
+      {/* 「既不在 agent 上报、也不在云资产」的主机：这里只给一个入口，列表在独立页。 */}
+      <RetireHint onOpen={onOpenRetirement} />
 
       {/* 画布要铺满剩下的高度，所以由 `.topology-page` 把 header 之外的空间全给它。 */}
       <div className="topology-stage">

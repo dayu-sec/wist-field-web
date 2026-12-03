@@ -9,11 +9,11 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test src/flowFilters.test.mjs",
+    "test": "node --test src/*.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
-    "@dayu-sec/wist-atlas-graph": "https://github.com/dayu-sec/wist-atlas-graph/releases/download/v0.8.2/dayu-sec-wist-atlas-graph-0.8.2.tgz",
+    "@dayu-sec/wist-atlas-graph": "https://github.com/dayu-sec/wist-atlas-graph/releases/download/v0.8.3/dayu-sec-wist-atlas-graph-0.8.3.tgz",
     "react": "^19.2.5",
     "react-dom": "^19.2.5"
   },
