@@ -740,6 +740,8 @@ export interface NetworkDomainItem {
   cloudAccount: string | null
   stale: boolean
   staleAt: string | null
+  /** 这个域里**不同**的主机数（多网卡主机只算一次）。子网的 hostCount 相加会重复计。 */
+  hostCount: number
   segments: NetworkSegmentItem[]
 }
 
