@@ -2656,6 +2656,32 @@ a:focus-visible {
   color: var(--crit);
 }
 
+/* 公网流量的展示下限：一行放下「标签 + 下拉 + 说明」。
+   不复用 `.filter-bar` —— 那是流量页的四列网格，这里只有两个元素。 */
+.traffic-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 4px;
+}
+
+.traffic-filter__field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.traffic-filter .field__label {
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.traffic-filter .muted {
+  font-size: 11.5px;
+}
+
 .host-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(272px, 1fr));

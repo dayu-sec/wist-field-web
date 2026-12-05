@@ -23,6 +23,22 @@ import {
 
 const REFRESH_MS = 30_000
 
+/**
+ * 公网流量展示下限。
+ *
+ * 流采集的口径是「一端是公网」，所以每台联网机器都有几十 B/s 的底噪（DNS 查询、
+ * 被扫后回的 RST）。这些数是真的，但在「看这台机跑多少」这个尺子上没有意义。
+ * 这里只过滤**展示**，不碰数据：阈值以上的主机照常显示，下面的行不画、并在
+ * 控件旁边告诉你有几台被拦下了。
+ */
+const TRAFFIC_FLOORS = [
+  { value: 0, label: '全部' },
+  { value: 1024, label: '低于 1 KiB/s 不显示' },
+  { value: 10 * 1024, label: '低于 10 KiB/s 不显示' },
+  { value: 100 * 1024, label: '低于 100 KiB/s 不显示' },
+  { value: 1024 * 1024, label: '低于 1 MiB/s 不显示' },
+] as const
+
 /** 中间件层的指标名前缀：有契约（见 `wist-metrics` 的 spec 表），等 agentd 开 provider。 */
 const MIDDLEWARE_GROUPS = ['container', 'kafka']
 
@@ -195,6 +211,14 @@ function mountName(mount: string | null): string {
   return trimmed && trimmed !== '/' ? trimmed : '系统盘'
 }
 
+/** 公网读数的「较大方向」（字节/秒）：两个方向都没采集时为 `null`。 */
+function trafficPeak(agent: MetricsAgent): number | null {
+  const rx = agent.host.internet_receive_bytes_per_second ?? null
+  const tx = agent.host.internet_transmit_bytes_per_second ?? null
+  if (rx === null && tx === null) return null
+  return Math.max(rx ?? 0, tx ?? 0)
+}
+
 /** 这台机最坏的一个读数（负载按核数折算成百分比），用于排序与摘要。 */
 function hostPressure(agent: MetricsAgent): number | null {
   const ratio = loadRatio(agent)
@@ -235,9 +259,12 @@ function sortBySeverity(agents: MetricsAgent[]): MetricsAgent[] {
 function HostCard({
   agent,
   selected,
+  trafficFloor,
 }: {
   agent: MetricsAgent
   selected: boolean
+  /** 公网读数的展示下限（字节/秒）；0 = 不过滤。 */
+  trafficFloor: number
 }) {
   const host = agent.host
   const silent = agent.samples === 0
@@ -264,7 +291,9 @@ function HostCard({
   // `?? null` 兜住老 BFF 不返回这两个键的情形（滚动升级期间）。
   const internetRx = host.internet_receive_bytes_per_second ?? null
   const internetTx = host.internet_transmit_bytes_per_second ?? null
-  const hasTraffic = internetRx !== null || internetTx !== null
+  const peak = trafficPeak(agent)
+  // 过滤只影响这一行的「画不画」，不影响卡片其它读数。
+  const hasTraffic = peak !== null && peak >= trafficFloor
 
   return (
     <div
@@ -792,6 +821,8 @@ export function MetricsPage() {
   const [loading, setLoading] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [tab, setTab] = useState<LayerId>('hosts')
+  // 默认就把 DNS / 扫描这类几十 B/s 的底噪摄下去：网关上真正有流量的主机照常显示。
+  const [trafficFloor, setTrafficFloor] = useState<number>(TRAFFIC_FLOORS[1].value)
   // `undefined` = 首轮还没回来，`null` = 接口失败：两者都不能当成「没采集」。
   const [middleware, setMiddleware] = useState<MiddlewareFamily[] | null | undefined>(undefined)
 
@@ -823,6 +854,20 @@ export function MetricsPage() {
     selected && agents.some((agent) => agent.agent_id === selected)
       ? selected
       : (agents[0]?.agent_id ?? null)
+
+  // 被阈值拦下的主机数：控件旁边要说清「不是没采集，是你让它别显示」。
+  const hiddenTraffic = useMemo(
+    () =>
+      trafficFloor <= 0
+        ? 0
+        : agents.filter((agent) => {
+            const peak = trafficPeak(agent)
+            return peak !== null && peak < trafficFloor
+          }).length,
+    [agents, trafficFloor],
+  )
+  const trafficFloorLabel =
+    TRAFFIC_FLOORS.find((option) => option.value === trafficFloor)?.label ?? '全部'
 
   // 中间件三层的读数都不大（一次几行），跟概览一起轮询：tab 副标题要随时能说“2 broker”。
   const loadMiddleware = useCallback(async () => {
@@ -981,7 +1026,7 @@ export function MetricsPage() {
               id="layer-panel-hosts"
               role="tabpanel"
               labelledBy="layer-tab-hosts"
-              subtitle="卡里是主机的读数（宿主侧 system_* / process_*）：负载按核数折算（1.0 = 跑满）、内存、最紧的磁盘，每条一条实心条 + 对齐的读数；采集停了会多一行提示（读数是最后一次上报的值）。卡片顺序 = 严重程度，压力大的与采集断的永远排在前面。"
+              subtitle="卡里是主机的读数（宿主侧 system_* / process_*）：负载按核数折算（1.0 = 跑满）、内存、最紧的磁盘，每条一条实心条 + 对齐的读数；有流采集的主机多一行「公网 ↓入 / ↑出」（5 分钟均值）；采集停了会多一行提示（读数是最后一次上报的值）。卡片顺序 = 严重程度，压力大的与采集断的永远排在前面。"
             >
               <FleetSummary
                 agents={agents}
@@ -990,12 +1035,34 @@ export function MetricsPage() {
                 onSelect={selectHost}
               />
 
+              <div className="traffic-filter">
+                <label className="traffic-filter__field">
+                  <span className="field__label">公网流量</span>
+                  <select
+                    value={trafficFloor}
+                    onChange={(event) => setTrafficFloor(Number(event.target.value))}
+                  >
+                    {TRAFFIC_FLOORS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <span className="muted">
+                  {hiddenTraffic > 0
+                    ? `已隐藏 ${hiddenTraffic} 台的公网读数（${trafficFloorLabel}）；其余读数不受影响。`
+                    : '每台机一行「公网 ↓入 / ↑出」，5 分钟均值；只含一端是公网的流量（DNS 与扫描底噪也算）。'}
+                </span>
+              </div>
+
               <div className="host-grid">
                 {agents.map((agent) => (
                   <HostCard
                     key={agent.agent_id}
                     agent={agent}
-                    selected={agent.agent_id === activeAgentId}
+                    selected={agent.agent_id === selected}
+                    trafficFloor={trafficFloor}
                   />
                 ))}
               </div>
