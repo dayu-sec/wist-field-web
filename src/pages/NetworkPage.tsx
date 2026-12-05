@@ -159,7 +159,9 @@ const ALL_VPC_KEY = '__all__'
  * 它下面 —— 全视角不画它就只剩云主机了。
  */
 function allViewDomains(domains: NetworkDomainItem[]): NetworkDomainItem[] {
-  return domains.filter((domain) => domain.name !== 'Default-VPC' && isUsedDomain(domain))
+  return domains
+    .filter((domain) => domain.name !== 'Default-VPC' && isUsedDomain(domain))
+    .sort(compareDomains)
 }
 
 /** 多张单 VPC 图并成一张：节点 / 边按 id 去重（多网卡主机会同时出现在两张图里）。 */
