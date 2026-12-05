@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { HostProcessTopologyGraph } from '@dayu-sec/wist-atlas-graph'
+import type {
+  HostProcessTopologyEdge,
+  HostProcessTopologyGraph,
+  HostProcessTopologyNode,
+} from '@dayu-sec/wist-atlas-graph'
 // 只引 VPC 图这一支：`/ui` 桶入口会带上 cytoscape，把拓扑页的懒加载拆坏。
 import NetworkDomainDiagram from '@dayu-sec/wist-atlas-graph/network-domain'
 import '@dayu-sec/wist-atlas-graph/styles.css'
@@ -144,6 +148,37 @@ function provenanceOf(item: {
   return item.cloudAccount || item.externalRef ? 'cloud' : 'edge'
 }
 
+/** 全视角在下拉里的哨兵值：不是真的 domain id。 */
+const ALL_VPC_KEY = '__all__'
+
+/**
+ * 全视角要画的域：有主机的真实 VPC + 端侧兜底域，**去掉 `Default-VPC`**。
+ *
+ * 云侧的 `Default-VPC` 是建账号时自动就有的空壳（172.17.0.0/16 这种），不代表用户规划
+ * 的网络，放进总览只会多几个空框。兜底域（`default`）不是 VPC，但端侧发现的主机都挂在
+ * 它下面 —— 全视角不画它就只剩云主机了。
+ */
+function allViewDomains(domains: NetworkDomainItem[]): NetworkDomainItem[] {
+  return domains.filter((domain) => domain.name !== 'Default-VPC' && isUsedDomain(domain))
+}
+
+/** 多张单 VPC 图并成一张：节点 / 边按 id 去重（多网卡主机会同时出现在两张图里）。 */
+function mergeDomainGraphs(graphs: HostProcessTopologyGraph[]): HostProcessTopologyGraph {
+  const nodes = new Map<string, HostProcessTopologyNode>()
+  const edges = new Map<string, HostProcessTopologyEdge>()
+  let hostCount = 0
+  for (const graph of graphs) {
+    for (const node of graph.nodes) if (!nodes.has(node.id)) nodes.set(node.id, node)
+    for (const edge of graph.edges) if (!edges.has(edge.id)) edges.set(edge.id, edge)
+    hostCount += graph.metadata?.hostCount ?? 0
+  }
+  return {
+    nodes: [...nodes.values()],
+    edges: [...edges.values()],
+    metadata: { queryTime: new Date().toISOString(), hostCount, processCount: 0 },
+  }
+}
+
 /** 一组 ISO 时间里的最大值；全空返回 null（不拿当前时间硬编）。 */
 function latestAt(values: (string | null | undefined)[]): string | null {
   let latest: string | null = null
@@ -228,6 +263,8 @@ export function NetworkPage({
 
   // VPC 网络/设备图：一次只展开一个 VPC，避免多张大图同时挂载。
   const [graphDomain, setGraphDomain] = useState<NetworkDomainItem | null>(null)
+  // 全视角：把多个真实 VPC 合成一张图（`graphDomain` 此时为空）。
+  const [graphAll, setGraphAll] = useState(false)
   const [graph, setGraph] = useState<HostProcessTopologyGraph | null>(null)
   const [graphLoading, setGraphLoading] = useState(false)
   const [graphError, setGraphError] = useState<string | null>(null)
@@ -238,6 +275,7 @@ export function NetworkPage({
 
   const selectDomain = useCallback((domain: NetworkDomainItem) => {
     graphRequestRef.current = domain.id
+    setGraphAll(false)
     setGraphDomain(domain)
     setGraph(null)
     setGraphError(null)
@@ -257,6 +295,22 @@ export function NetworkPage({
 
   // 刷新列表时把当前图也刷新（不先清空，避免闪一下）。
   const refreshGraph = useCallback(() => {
+    if (graphAll) {
+      graphRequestRef.current = ALL_VPC_KEY
+      void Promise.all(
+        allViewDomains(domains ?? []).map((domain) => getNetworkDomainTopology(domain.id)),
+      )
+        .then((values) => {
+          if (graphRequestRef.current === ALL_VPC_KEY) {
+            setGraph(mergeDomainGraphs(values))
+            setGraphError(null)
+          }
+        })
+        .catch((err) => {
+          if (graphRequestRef.current === ALL_VPC_KEY) setGraphError(errorText(err))
+        })
+      return
+    }
     const domain = graphDomain
     if (!domain) return
     graphRequestRef.current = domain.id
@@ -270,7 +324,33 @@ export function NetworkPage({
       .catch((err) => {
         if (graphRequestRef.current === domain.id) setGraphError(errorText(err))
       })
-  }, [graphDomain])
+  }, [domains, graphAll, graphDomain])
+
+  // 全视角：每个真实 VPC 各取一张图，再合成一张（各域的子网 / 主机互不重叠）。
+  const selectAll = useCallback((list: NetworkDomainItem[]) => {
+    const targets = allViewDomains(list)
+    graphRequestRef.current = ALL_VPC_KEY
+    setGraphAll(true)
+    setGraphDomain(null)
+    setGraph(null)
+    setGraphError(null)
+    setGraphSelectedNodeId(null)
+    if (targets.length === 0) {
+      setGraphLoading(false)
+      return
+    }
+    setGraphLoading(true)
+    void Promise.all(targets.map((domain) => getNetworkDomainTopology(domain.id)))
+      .then((values) => {
+        if (graphRequestRef.current === ALL_VPC_KEY) setGraph(mergeDomainGraphs(values))
+      })
+      .catch((err) => {
+        if (graphRequestRef.current === ALL_VPC_KEY) setGraphError(errorText(err))
+      })
+      .finally(() => {
+        if (graphRequestRef.current === ALL_VPC_KEY) setGraphLoading(false)
+      })
+  }, [])
 
   // VPC 表的「拓扑」按钮：选中该 VPC 并切到独立拓扑 tab。
   const openTopology = useCallback(
@@ -374,19 +454,23 @@ export function NetworkPage({
   // 闲置是「只有云侧明确说未绑定」的那批；状态未知的留在公网 IP 里，不在这里报账。
   const idleIps = (ips ?? []).filter(isIdle)
 
+  // 全视角的取数范围：下拉里的说明与请求都用这一份。
+  const allTargets = useMemo(() => allViewDomains(domains ?? []), [domains])
+  const allTargetHosts = allTargets.reduce((sum, domain) => sum + domainHosts(domain), 0)
+
   // 直接进「拓扑」tab（刷新 / 分享）时默认选第一个有主机的云 VPC。
   useEffect(() => {
-    if (active !== 'topology' || graphDomain) return
+    if (active !== 'topology' || graphAll || graphDomain) return
     const first = model.cloudUsed[0] ?? model.cloudDomains[0] ?? model.edgeDomains[0]
     if (first) selectDomain(first)
-  }, [active, graphDomain, model, selectDomain])
+  }, [active, graphAll, graphDomain, model, selectDomain])
 
   // 拓扑 tab 驻留时，图跟页面一起 60s 刷新一次（不闪、不清空）。
   useEffect(() => {
-    if (active !== 'topology' || !graphDomain) return
+    if (active !== 'topology' || (!graphDomain && !graphAll)) return
     const timer = window.setInterval(refreshGraph, REFRESH_MS)
     return () => window.clearInterval(timer)
-  }, [active, graphDomain, refreshGraph])
+  }, [active, graphAll, graphDomain, refreshGraph])
 
   // tab 的副标题兼一眼摘要：原来四张统计卡上的数字挪到这里，跟着 tab 一起出现。
   const hints: Record<NetworkSection, string> = {
@@ -404,9 +488,11 @@ export function NetworkPage({
         ? '0 个 · 没有白付的地址'
         : `${model.idleCount} 个 · 每小时都在计费`
       : '未绑定的地址按小时计费',
-    topology: graphDomain
-      ? `${graphDomain.name} · ${graphDomain.cidr ?? '—'}`
-      : 'VPC → 子网 → 主机 → 公网 IP',
+    topology: graphAll
+      ? `全视角 · ${allTargets.length} 个域 / ${allTargetHosts} 台主机`
+      : graphDomain
+        ? `${graphDomain.name} · ${graphDomain.cidr ?? '—'}`
+        : 'VPC → 子网 → 主机 → 公网 IP',
   }
 
   const accounts =
@@ -588,11 +674,15 @@ export function NetworkPage({
             {active === 'topology' ? (
               <Card
                 title="VPC 拓扑"
-                subtitle="一个地址空间里的子网与设备：VPC 框 → 子网泳道 → 主机块。双击主机进入进程/服务视图，点子网名进入网段视图。"
+                subtitle="一个地址空间里的子网与设备：VPC 框 → 子网泳道 → 主机块。双击主机进入进程/服务视图，点子网名进入网段视图；选「全视角」把多个真实 VPC 画在一张图里（不含 Default-VPC 空壳）。"
                 aside={
                   <select
-                    value={graphDomain?.id ?? ''}
+                    value={graphAll ? ALL_VPC_KEY : (graphDomain?.id ?? '')}
                     onChange={(event) => {
+                      if (event.target.value === ALL_VPC_KEY) {
+                        selectAll(domains ?? [])
+                        return
+                      }
                       const next = [...model.cloudDomains, ...model.edgeDomains].find(
                         (domain) => domain.id === event.target.value,
                       )
@@ -600,6 +690,9 @@ export function NetworkPage({
                     }}
                     aria-label="选择 VPC"
                   >
+                    <option value={ALL_VPC_KEY}>
+                      全视角 · {allTargets.length} 个域 / {allTargetHosts} 台主机
+                    </option>
                     <option value="" disabled>
                       选择 VPC
                     </option>
