@@ -13,7 +13,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@dayu-sec/wist-atlas-graph": "https://github.com/dayu-sec/wist-atlas-graph/releases/download/v0.8.4/dayu-sec-wist-atlas-graph-0.8.4.tgz",
+    "@dayu-sec/wist-atlas-graph": "https://github.com/dayu-sec/wist-atlas-graph/releases/download/v0.8.5/dayu-sec-wist-atlas-graph-0.8.5.tgz",
     "react": "^19.2.5",
     "react-dom": "^19.2.5"
   },
