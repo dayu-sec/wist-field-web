@@ -10,7 +10,7 @@ import {
   type MiddlewareFamily,
   type MiddlewareSample,
 } from '../api'
-import { formatBytes, formatRelativeTime } from '../format'
+import { formatBytes, formatByteRate, formatRelativeTime } from '../format'
 import {
   Badge,
   Block,
@@ -259,6 +259,12 @@ function HostCard({
   const loadLevel = loadTone(ratio)
   const memoryLevel = percentTone(memory)
   const diskLevel = percentTone(diskPercent)
+  // 公网出入流量：只含「一端是公网」的流量（agentd 的 eBPF 流采集口径）；
+  // 流采集没跑时没有序列，这时整行不出现 —— 不把「没采集」画成「0」。
+  // `?? null` 兜住老 BFF 不返回这两个键的情形（滚动升级期间）。
+  const internetRx = host.internet_receive_bytes_per_second ?? null
+  const internetTx = host.internet_transmit_bytes_per_second ?? null
+  const hasTraffic = internetRx !== null || internetTx !== null
 
   return (
     <div
@@ -312,6 +318,20 @@ function HostCard({
             : '只有自观测：这台 agentd 没报宿主侧指标（system_* / process_*）。'}
         </span>
       )}
+
+      {hasTraffic ? (
+        <span className="host-traffic">
+          <span className="host-traffic__label">公网</span>
+          <span className="host-traffic__item">
+            <span className="host-traffic__dir">↓ 入</span>
+            <span className="host-traffic__num">{formatByteRate(internetRx)}</span>
+          </span>
+          <span className="host-traffic__item">
+            <span className="host-traffic__dir">↑ 出</span>
+            <span className="host-traffic__num">{formatByteRate(internetTx)}</span>
+          </span>
+        </span>
+      ) : null}
 
       <span className="host-card__foot">
         <span>{formatUptime(host.uptime_seconds)}</span>

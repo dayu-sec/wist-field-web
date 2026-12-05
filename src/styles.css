@@ -2774,6 +2774,43 @@ a:focus-visible {
   white-space: nowrap;
 }
 
+/* 公网出入流量：没有容量可算百分比，实心条与百分比配色都不适用 —— 只给读数。
+   一台机的「进」和「出」并排一行，不额外占两行高度。 */
+.host-traffic {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+/* 与 .host-row 的标签列同宽（48px）：跨卡扫读时两列能对齐。 */
+.host-traffic__label {
+  min-width: 48px;
+  color: var(--text-4);
+  font-size: 11px;
+}
+
+.host-traffic__item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.host-traffic__dir {
+  color: var(--text-4);
+  font-size: 10.5px;
+}
+
+.host-traffic__num {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .gauge {
   display: block;
   height: 5px;

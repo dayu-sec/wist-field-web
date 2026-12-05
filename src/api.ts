@@ -466,6 +466,15 @@ export interface MetricsHost {
   /** 最紧张的挂载点（可能不是系统盘根分区），百分比。 */
   filesystem_usage_percent: number | null
   filesystem_mount: string | null
+  /**
+   * 公网**入**向速率，字节/秒（BFF 按采样窗口换算好的 `rate`）。
+   *
+   * 只含「一端是公网」的流量（agentd 的 eBPF 流采集口径）；流采集没跑、或窗口内
+   * 还没有 settled 样本时为 `null` —— 那是「未采集」，不是「没有流量」。
+   */
+  internet_receive_bytes_per_second: number | null
+  /** 公网**出**向速率，字节/秒。口径同 `internet_receive_bytes_per_second`。 */
+  internet_transmit_bytes_per_second: number | null
   uptime_seconds: number | null
   /** 采集到的进程数。 */
   processes: number | null

@@ -8,6 +8,19 @@ export function formatBytes(size: number | null | undefined): string {
   return `${(size / (1024 * 1024)).toFixed(1)} MiB`
 }
 
+/**
+ * 字节/秒 → 可读速率。
+ *
+ * 与 `formatBytes` 只差一个 `/s`，但不复用：流量常小到几十字节/秒，四舍五入到整数
+ * 比一位小数更好读（`51 B/s` 而不是 `51.0 B/s`）。
+ */
+export function formatByteRate(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—'
+  if (value < 1024) return `${Math.round(value)} B/s`
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KiB/s`
+  return `${(value / (1024 * 1024)).toFixed(1)} MiB/s`
+}
+
 /** 计数（千分位）：`3,661,778`。样本量能到百万级，不分组读不出来。 */
 export function formatCount(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—'
