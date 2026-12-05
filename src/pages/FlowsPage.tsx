@@ -307,8 +307,8 @@ export function FlowsPage() {
 
             {rows && rows.length === 0 ? (
               <Empty
-                title="窗口内没有流记录"
-                hint="只采「一端是公网」的连接，只有内网流量的主机没有记录是正常的；要确认采集在跑，看主机上 agentd 的 flows.status。"
+                title="查询成功，但窗口内没有流记录"
+                hint="只采「一端是公网」的连接，只有内网流量的主机没有记录是正常的。读取失败会单独显示红色错误条；这条空态只表示查询成功、结果为空。要确认采集在跑，看主机上 agentd 的 flows.status。"
               />
             ) : null}
 

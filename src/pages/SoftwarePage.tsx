@@ -120,6 +120,11 @@ export function SoftwarePage() {
   const hostRequest = useRef(0)
 
   const liveHosts = useMemo(() => (hosts ?? []).filter((host) => !host.stale), [hosts])
+  // 空态要说清「从没上报」还是「上报了但没有值得管的」：判据是这台主机有没有库存观测。
+  const selectedHost = useMemo(
+    () => (hosts ?? []).find((host) => host.id === hostId) ?? null,
+    [hosts, hostId],
+  )
 
   const loadHosts = useCallback(async () => {
     const value = await getAtlasHosts()
@@ -288,7 +293,7 @@ export function SoftwarePage() {
               ) : liveHosts.length === 0 ? (
                 <Empty
                   title="还没有主机"
-                  hint="主机由端侧发现（DSNAP）写入 atlas。机器连上并上报后，这里才会出现。"
+                  hint="主机由端侧发现（DSNAP）写入 atlas。机器连上并上报后，这里才会出现；读取失败会单独显示红色错误条，这条空态只表示查询成功、结果为空。"
                 />
               ) : (
                 <>
@@ -313,10 +318,17 @@ export function SoftwarePage() {
                   ) : hostSoftware === null ? (
                     <p className="muted">{loading ? '正在读取…' : '尚未读取'}</p>
                   ) : hostSoftware.length === 0 ? (
-                    <Empty
-                      title="暂无软件数据（agent 尚未上报）"
-                      hint="这不等于没装软件：只有「对外监听」或「属于治理类别」的软件才会进这份清单。"
-                    />
+                    selectedHost?.lastInventoryAt ? (
+                      <Empty
+                        title="这台主机有观测，但没有值得管的软件"
+                        hint="这不是读取失败：只有「对外监听」或「属于治理类别」的软件才进这份清单。只走云 API 采集、没装 agent 的机器本来就不会有软件清单。读取失败会单独显示红色错误条。"
+                      />
+                    ) : (
+                      <Empty
+                        title="这台主机还没有库存观测"
+                        hint="云侧 / 端侧都还没上报过 inventory。agent 连上并上报后这里才有软件数据；读取失败会单独显示红色错误条。"
+                      />
+                    )
                   ) : (
                     <div className="table-wrap">
                       <table className="table">
@@ -397,8 +409,20 @@ export function SoftwarePage() {
 
                   {groups.software.length === 0 ? (
                     <Empty
-                      title="暂无软件数据（agent 尚未上报）"
-                      hint="这不等于没装软件：只有「对外监听」或「属于治理类别」的软件才会进这份清单。"
+                      title={
+                        query.trim()
+                          ? `没有匹配「${query.trim()}」的软件`
+                          : exposedOnly
+                            ? '没有「对外服务」的软件'
+                            : '还没有软件进清单'
+                      }
+                      hint={
+                        query.trim()
+                          ? '这是搜索无命中，不是没数据；清空搜索即可看全部。'
+                          : exposedOnly
+                            ? '这是「只看对外服务」筛出来的结果，取消勾选即可看全部。'
+                            : '两种可能：agent 还没上报软件清单，或上报了但没有「对外监听 / 属于治理类别」的软件。读取失败会单独显示红色错误条；这条空态只表示查询成功、结果为空。'
+                      }
                     />
                   ) : (
                     <div className="table-wrap">

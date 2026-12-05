@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { getIngestStats, type ConsoleHealth, type IngestChannel } from '../api'
+import { ApiError, getIngestStats, type ConsoleHealth, type IngestChannel } from '../api'
 import type { Tab } from '../components/Shell'
 import { Badge, Block, ErrorBanner, PageShell, type BadgeTone } from '../components/ui'
 import { formatCount, formatDateTime, formatRelativeTime } from '../format'
@@ -79,7 +79,28 @@ const INGEST_PLACEHOLDER: IngestChannel[] = [
 /** 看板实时轮询间隔：计数器是 O(1) 的，3 秒只看两个原子量，不碰数据库。 */
 const INGEST_REFRESH_MS = 3_000
 
-type IngestTone = { badge: BadgeTone; bar: 'ok' | 'warn' | 'none'; label: string; width: number }
+type IngestTone = {
+  badge: BadgeTone
+  bar: 'ok' | 'warn' | 'crit' | 'none'
+  label: string
+  width: number
+}
+
+/**
+ * 「拿不到计数」不是「没有数据」。
+ *
+ * 上游不可达 / 未配 / 端点还没发版时，服务端把 `total` 与 `received` 都留空、
+ * 原因写进 `note`。这类必须和「查询成功、确实没收到过」分开：
+ * 否则一次数据接收失败会显示成「无数据」，而「到底有没有数据」正是这张卡要回答的问题。
+ */
+function ingestUnavailable(channel: IngestChannel): boolean {
+  return (
+    channel.total === null &&
+    channel.received === null &&
+    channel.last_at_ms === null &&
+    channel.note !== null
+  )
+}
 
 /**
  * 一条通道的新鲜度：标签说「算不算断供」，条的长度说「距离阈值还剩多少」。
@@ -88,7 +109,25 @@ type IngestTone = { badge: BadgeTone; bar: 'ok' | 'warn' | 'none'; label: string
  * 条到 `slow` 阈值时归零：它不是「多满」，而是「还剩多少新鲜」。
  * 绿只给「刚刚真的收到过」：事件型通道 0 条是常态，不该染成告警色。
  */
-function ingestTone(channel: IngestChannel, now: number): IngestTone {
+function ingestTone(
+  channel: IngestChannel,
+  now: number,
+  loaded: boolean,
+  failed: boolean,
+): IngestTone {
+  // 还没拿到第一份数：说「读取中」或「未取到」，不要先说「无数据」。
+  if (!loaded) {
+    return {
+      badge: failed ? 'red' : 'gray',
+      bar: 'none',
+      label: failed ? '未取到' : '读取中',
+      width: 0,
+    }
+  }
+  // 查询本身失败：数据接收情况未知，与「确实没收到」是两回事。
+  if (ingestUnavailable(channel)) {
+    return { badge: 'red', bar: 'crit', label: '读取失败', width: 0 }
+  }
   const rule = INGEST_FRESHNESS[channel.id]
   const age = channel.last_at_ms === null ? Number.POSITIVE_INFINITY : now - channel.last_at_ms
   const width = Number.isFinite(age) ? Math.max(0, Math.min(100, (1 - age / rule.slow) * 100)) : 0
@@ -103,8 +142,15 @@ function ingestTone(channel: IngestChannel, now: number): IngestTone {
  * 指标那一路只看得到自己租户的序列，说「未收到过」会把「标签没对上」误报成「没数据」，
  * 所以它只说「1 小时内无样本」——这正是 BFF 真查过的范围。
  */
-function lastWriteLabel(channel: IngestChannel, now: number, loaded: boolean): string {
+function lastWriteLabel(
+  channel: IngestChannel,
+  now: number,
+  loaded: boolean,
+  unavailable: boolean,
+): string {
   if (!loaded) return '—'
+  // 计数都没拿到时不要写「未收到过」：那是在断言「确实没有」。
+  if (unavailable) return '未取到'
   const last = channel.last_at_ms
   if (last === null) {
     if (channel.id === 'metrics') return '1 小时内无样本'
@@ -134,15 +180,21 @@ export function OverviewPage({
   // 接收情况：只在这个页面上拉，失败不影响上面的探活视图。
   // 秒级轮询走 `window_seconds=0`：服务端只回两个原子量（累计 / 最后一次），不做任何 count。
   const [ingest, setIngest] = useState<IngestChannel[] | null>(null)
+  // 轮询失败要单独记：一次抖动不该把整块抹成「无数据」，更不该悄悄吞掉。
+  const [ingestError, setIngestError] = useState<string | null>(null)
   useEffect(() => {
     let cancelled = false
     const load = () => {
       getIngestStats(0)
         .then((value) => {
-          if (!cancelled) setIngest(value.channels)
+          if (cancelled) return
+          setIngest(value.channels)
+          setIngestError(null)
         })
-        .catch(() => {
-          if (!cancelled) setIngest(null)
+        .catch((err) => {
+          if (cancelled) return
+          // 保留上一轮成功的数据，只把「这一轮失败了」摆出来。
+          setIngestError(err instanceof ApiError ? `${err.message}（${err.code}）` : String(err))
         })
     }
     load()
@@ -186,14 +238,23 @@ export function OverviewPage({
             <div className="ingest__head">
               <span className="ingest__title">数据进来没有</span>
               <span className="ingest__hint">
-                上面四个域说的只是「端点通」；这里看真写进来多少。条的长度是新鲜度：满格 = 刚刚写入。
+                上面四个域说的只是「端点通」；这里看真写进来多少。条满格 = 刚刚写入；
+                「无数据」是查到了、确实没收到，「读取失败」是计数没拿到（原因在卡下）。
               </span>
               <span className="ingest__pulse">每 3 秒刷新</span>
             </div>
 
+            {ingestError ? (
+              <ErrorBanner>
+                数据接收状态读取失败：{ingestError}
+                {ingest ? '；下面是上一轮成功的结果，可能已过期' : ''}
+              </ErrorBanner>
+            ) : null}
+
             <div className="ingest__cards">
               {(ingest ?? INGEST_PLACEHOLDER).map((channel) => {
-                const tone = ingestTone(channel, now)
+                const unavailable = ingest !== null && ingestUnavailable(channel)
+                const tone = ingestTone(channel, now, ingest !== null, ingestError !== null)
                 const last = channel.last_at_ms === null ? null : channel.last_at_ms
                 // 还没拿到第一份数据时不要说「没有口径」：那时什么都不知道。
                 const note =
@@ -208,10 +269,12 @@ export function OverviewPage({
                     className="ingest-card"
                     onClick={() => onNavigate(INGEST_TAB[channel.id])}
                     title={
-                      note ??
-                      (last === null
-                        ? '还没有收到过数据'
-                        : `最后一次 ${formatDateTime(new Date(last).toISOString())}`)
+                      ingest === null
+                        ? '正在读取数据接收情况'
+                        : (note ??
+                          (last === null
+                            ? '还没有收到过数据'
+                            : `最后一次 ${formatDateTime(new Date(last).toISOString())}`))
                     }
                   >
                     <span className="ingest-card__head">
@@ -239,10 +302,20 @@ export function OverviewPage({
                     <span className="ingest-card__foot">
                       <Badge tone={tone.badge}>{tone.label}</Badge>
                       <span className="ingest-card__last">
-                        {lastWriteLabel(channel, now, ingest !== null)}
+                        {lastWriteLabel(channel, now, ingest !== null, unavailable)}
                       </span>
                     </span>
-                    {note ? <span className="ingest-card__note">{note}</span> : null}
+                    {note ? (
+                      <span
+                        className={
+                          unavailable
+                            ? 'ingest-card__note ingest-card__note--crit'
+                            : 'ingest-card__note'
+                        }
+                      >
+                        {note}
+                      </span>
+                    ) : null}
                   </button>
                 )
               })}

@@ -60,6 +60,32 @@ function rowLabel(row: FlowRow): string {
   return `${endpoint(row.srcaddr, row.srcport)} → ${endpoint(row.dstaddr, row.dstport)}`
 }
 
+/** 主机展示名：优先主机名，没有就退回 id。 */
+function hostLabel(row: FlowRow): string {
+  return row.host_name?.trim() || row.host_id
+}
+
+/**
+ * 主机下拉的选项从已加载的记录里**累积**：
+ * 一旦按某台主机筛选，返回的行只剩这一台，直接按行推导会把其他主机从下拉里挤掉。
+ */
+function mergeHostOptions(
+  current: { id: string; name: string }[],
+  rows: FlowRow[],
+): { id: string; name: string }[] {
+  const seen = new Map(current.map((host) => [host.id, host.name]))
+  let changed = false
+  for (const row of rows) {
+    if (seen.has(row.host_id)) continue
+    seen.set(row.host_id, hostLabel(row))
+    changed = true
+  }
+  if (!changed) return current
+  return [...seen.entries()]
+    .map(([id, name]) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
 function errorText(err: unknown): string {
   return err instanceof ApiError ? `${err.message}（${err.code}）` : String(err)
 }
@@ -70,6 +96,8 @@ export function LiveFlowsPage() {
   const [direction, setDirection] = useState<'' | 'in' | 'out'>('')
   const [bytesGt, setBytesGt] = useState('')
   const [auto, setAuto] = useState(true)
+  const [hostId, setHostId] = useState('')
+  const [hostOptions, setHostOptions] = useState<{ id: string; name: string }[]>([])
   const [excludeRaw, setExcludeRaw] = useState('')
   const [rows, setRows] = useState<FlowRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -79,8 +107,8 @@ export function LiveFlowsPage() {
   const { state: copyState, label: copyLabel, rowProps } = useCopyRow()
 
   // 定时器读最新的筛选条件，避免闭包拿到旧值。
-  const filtersRef = useRef({ windowId, protocol, direction, bytesGt, excludeRaw })
-  filtersRef.current = { windowId, protocol, direction, bytesGt, excludeRaw }
+  const filtersRef = useRef({ windowId, protocol, direction, bytesGt, excludeRaw, hostId })
+  filtersRef.current = { windowId, protocol, direction, bytesGt, excludeRaw, hostId }
   // 并发保护：筛选变化与自动刷新可能同时在跑，晚到的旧响应不能盖掉新结果。
   const requestSeq = useRef(0)
 
@@ -89,7 +117,7 @@ export function LiveFlowsPage() {
     setLoading(true)
     setError(null)
     try {
-      const { windowId, protocol, direction, bytesGt, excludeRaw } = filtersRef.current
+      const { windowId, protocol, direction, bytesGt, excludeRaw, hostId } = filtersRef.current
       const exclude = parseExclude(excludeRaw)
       const now = new Date()
       const since = new Date(now.getTime() - windowSeconds(windowId) * 1_000)
@@ -97,6 +125,7 @@ export function LiveFlowsPage() {
         since: since.toISOString(),
         until: now.toISOString(),
         limit: 500,
+        hostId: hostId || undefined,
         exclude: exclude.length > 0 ? exclude.join(',') : undefined,
         protocol: protocol || undefined,
         direction: direction || undefined,
@@ -104,6 +133,7 @@ export function LiveFlowsPage() {
       })
       if (seq !== requestSeq.current) return
       setRows(page.rows)
+      setHostOptions((previous) => mergeHostOptions(previous, page.rows))
       setLastLoadedAt(new Date())
     } catch (err) {
       if (seq !== requestSeq.current) return
@@ -119,7 +149,7 @@ export function LiveFlowsPage() {
       void load()
     }, FILTER_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-  }, [load, windowId, excludeRaw, protocol, direction, bytesGt])
+  }, [load, windowId, hostId, excludeRaw, protocol, direction, bytesGt])
 
   // 自动刷新：只由开关控制，窗口切换不重置定时器。
   useEffect(() => {
@@ -134,15 +164,75 @@ export function LiveFlowsPage() {
   const hostCount = rows ? new Set(rows.map((row) => row.host_id)).size : 0
   const newest = rows && rows.length > 0 ? rows[0].window_start : null
   const busy = loading && rows === null
+  const selectedHostName = hostId
+    ? (hostOptions.find((host) => host.id === hostId)?.name ?? hostId)
+    : ''
+
+  // 筛选（范围 + 条件）与刷新控制分开：窗口是范围，下面的五项是“条件”。
+  const hasActiveFilters =
+    Boolean(hostId) ||
+    Boolean(protocol) ||
+    Boolean(direction) ||
+    Boolean(bytesGt) ||
+    excluded.length > 0
+  const activeFilters: string[] = []
+  if (hostId) activeFilters.push(`主机 ${selectedHostName}`)
+  if (protocol) {
+    activeFilters.push(`协议 ${PROTOCOLS.find((item) => item.value === protocol)?.label ?? protocol}`)
+  }
+  if (direction) {
+    activeFilters.push(
+      `方向 ${DIRECTIONS.find((item) => item.value === direction)?.label ?? direction}`,
+    )
+  }
+  if (bytesGt) {
+    activeFilters.push(
+      `字节 ${BYTES_FILTERS.find((item) => item.value === bytesGt)?.label ?? bytesGt}`,
+    )
+  }
+  if (excluded.length > 0) activeFilters.push(`排除 ${excluded.length} 个地址`)
+
+  const clearFilters = () => {
+    setHostId('')
+    setProtocol('')
+    setDirection('')
+    setBytesGt('')
+    setExcludeRaw('')
+  }
+
+  // 开自动刷新时立即补一拍，不然要等 10 秒才看到新数据。
+  const toggleAuto = () => {
+    if (!auto) void load()
+    setAuto(!auto)
+  }
 
   return (
     <PageShell
       title="实时流量"
-      summary="五元组窗口记录，每 10 秒自动刷新；只保留一端是公网地址的连接。"
+      summary={
+        auto
+          ? '五元组窗口记录，每 10 秒自动刷新；只保留一端是公网地址的连接。'
+          : '五元组窗口记录，自动刷新已关闭；只保留一端是公网地址的连接。'
+      }
       actions={
-        <button type="button" className="button button--ghost" onClick={() => void load()} disabled={loading}>
-          {loading ? '刷新中…' : '立即刷新'}
-        </button>
+        <>
+          <button
+            type="button"
+            className={`button ${auto ? 'button--primary' : 'button--ghost'}`}
+            aria-pressed={auto}
+            onClick={toggleAuto}
+          >
+            {auto ? '自动刷新 · 开' : '自动刷新 · 关'}
+          </button>
+          <button
+            type="button"
+            className="button button--ghost"
+            onClick={() => void load()}
+            disabled={loading}
+          >
+            {loading ? '刷新中…' : '立即刷新'}
+          </button>
+        </>
       }
     >
       <Block wide>
@@ -178,6 +268,17 @@ export function LiveFlowsPage() {
 
           <Card title="流量记录" subtitle="点任意一行可复制该行 JSON。">
             <div className="filter-bar">
+              <label className="filter-field">
+                <span className="field__label">主机</span>
+                <select value={hostId} onChange={(event) => setHostId(event.target.value)}>
+                  <option value="">全部主机</option>
+                  {hostOptions.map((host) => (
+                    <option key={host.id} value={host.id}>
+                      {host.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label className="filter-field">
                 <span className="field__label">窗口</span>
                 <select
@@ -234,17 +335,21 @@ export function LiveFlowsPage() {
                   spellCheck={false}
                 />
               </label>
-              <div className="filter-field">
-                <span className="field__label">自动刷新</span>
+            </div>
+
+            {hasActiveFilters ? (
+              <div className="filter-summary">
+                <span className="filter-summary__label">已筛选</span>
+                <span className="filter-summary__items">{activeFilters.join(' · ')}</span>
                 <button
                   type="button"
-                  className={`button ${auto ? 'button--primary' : 'button--ghost'}`}
-                  onClick={() => setAuto((value) => !value)}
+                  className="button button--ghost button--sm"
+                  onClick={clearFilters}
                 >
-                  {auto ? '开启 · 每 10 秒' : '已关闭'}
+                  清除筛选
                 </button>
               </div>
-            </div>
+            ) : null}
 
             {error ? (
               <ErrorBanner>
@@ -260,11 +365,17 @@ export function LiveFlowsPage() {
 
             {rows && rows.length === 0 ? (
               <Empty
-                title="窗口内没有流记录"
+                title={
+                  hostId
+                    ? `查询成功，但「${selectedHostName}」在这个窗口没有流记录`
+                    : '查询成功，但这个窗口没有流记录'
+                }
                 hint={
                   excluded.length > 0
                     ? `可能都命中了排除条件（${excluded.join('、')}），清空输入框即可恢复。`
-                    : '数据面还没把 flow 投递进来，或者窗口内确实没有公网流量。'
+                    : hostId
+                      ? '这台主机可能确实没有「一端是公网」的流量，或数据面还没投递它的 flow；看主机上 agentd 的 flows.status。读取失败会单独显示红色错误条。'
+                      : '读取失败会单独显示红色错误条；这条空态只表示查询成功、结果为空。剩下的两种可能：数据面还没把 flow 投递进来，或窗口内确实没有「一端是公网」的流量；采集有没有在跑，看主机上 agentd 的 flows.status。'
                 }
               />
             ) : null}
