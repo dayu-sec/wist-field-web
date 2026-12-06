@@ -225,6 +225,11 @@ export function NetworkPage({
 }) {
   const theme = useAppTheme()
   const [domains, setDomains] = useState<NetworkDomainItem[] | null>(null)
+  // 当前 `domains` 是**哪一层**拉回来的。换层后列表还没回来时，这个值仍是旧层，
+  // 用它拦住「旧列表 + 新层」的重画（否则云 VPC 在新层下全是空壳）。
+  const [domainsLayer, setDomainsLayer] = useState<NetworkLayer>(normalizeNetworkLayer(layerParam))
+  // `load` 的序号：快速连续切层时，先发的请求可能后回；只让最新一次写列表。
+  const loadSeqRef = useRef(0)
   const [ips, setIps] = useState<ElasticIpItem[] | null>(null)
   const [hosts, setHosts] = useState<AtlasHostItem[] | null>(null)
   // 层是**路由状态**：刷新 / 分享都能回到同一层。
@@ -269,6 +274,9 @@ export function NetworkPage({
 
   // 刷新列表时把当前图也刷新（不先清空，避免闪一下）。
   const refreshGraph = useCallback(() => {
+    // 列表还停在上一层：此时取图只会得到「新层下全是空壳」的结果，
+    // 真正的重画交给换层那一步（等这一层的列表到齐）。
+    if (domainsLayer !== layer) return
     if (graphAll) {
       graphRequestRef.current = ALL_VPC_KEY
       void Promise.all(
@@ -300,7 +308,7 @@ export function NetworkPage({
       .catch((err) => {
         if (graphRequestRef.current === domain.id) setGraphError(errorText(err))
       })
-  }, [domains, graphAll, graphDomain, layer])
+  }, [domains, domainsLayer, graphAll, graphDomain, layer])
 
   // 全视角：每个真实 VPC 各取一张图，再合成一张（各域的子网 / 主机互不重叠）。
   const selectAll = useCallback((list: NetworkDomainItem[]) => {
@@ -338,6 +346,8 @@ export function NetworkPage({
   )
 
   const load = useCallback(async () => {
+    const requested = layer
+    const seq = ++loadSeqRef.current
     setLoading(true)
     try {
       // 三个接口互不依赖：一个失败不该把另外两个也清空。
@@ -346,16 +356,21 @@ export function NetworkPage({
         getElasticIps(),
         getAtlasHosts(),
       ])
+      const latest = seq === loadSeqRef.current
       const failures: string[] = []
-      if (domainResult.status === 'fulfilled') setDomains(domainResult.value)
-      else failures.push(`网络：${errorText(domainResult.reason)}`)
+      if (domainResult.status === 'fulfilled') {
+        if (latest) {
+          setDomains(domainResult.value)
+          setDomainsLayer(requested)
+        }
+      } else failures.push(`网络：${errorText(domainResult.reason)}`)
       if (ipResult.status === 'fulfilled') setIps(ipResult.value)
       else failures.push(`公网 IP：${errorText(ipResult.reason)}`)
       if (hostResult.status === 'fulfilled') setHosts(hostResult.value)
       else failures.push(`主机：${errorText(hostResult.reason)}`)
-      setError(failures.length > 0 ? failures.join('；') : null)
+      if (latest) setError(failures.length > 0 ? failures.join('；') : null)
     } finally {
-      setLoading(false)
+      if (seq === loadSeqRef.current) setLoading(false)
     }
   }, [layer])
 
@@ -433,10 +448,14 @@ export function NetworkPage({
   // 全视角的取数范围：下拉里的说明与请求都用这一份。
   const allTargets = useMemo(() => allViewDomains(domains ?? []), [domains])
 
-  // 直接进「拓扑」tab（刷新 / 分享）时默认选第一个有主机的云 VPC。
+  // 直接进「拓扑」tab（刷新 / 分享）时默认选第一个有域。
+  // 优先有主机的云 VPC；容器桥 / overlay 层通常只有端侧兜底域有数据，
+  // 不优先取它就会停在 vpc-dev 这种 0 子网的云 VPC 上。
   useEffect(() => {
     if (active !== 'topology' || graphAll || graphDomain) return
-    const first = model.cloudUsed[0] ?? model.cloudDomains[0] ?? model.edgeDomains[0]
+    const firstUsedEdge = model.edgeDomains.find(isUsedDomain)
+    const first =
+      model.cloudUsed[0] ?? firstUsedEdge ?? model.cloudDomains[0] ?? model.edgeDomains[0]
     if (first) selectDomain(first)
   }, [active, graphAll, graphDomain, model, selectDomain])
 
@@ -447,16 +466,48 @@ export function NetworkPage({
     return () => window.clearInterval(timer)
   }, [active, graphAll, graphDomain, refreshGraph])
 
-  // 换层：列表由 `load` 的 effect 重取，这里把当前图也按新的一层重画一次。
-  // 用 ref 比依赖数组干净：`refreshGraph` 会因为 `domains` 变化而换身份，
-  // 直接放进依赖会在每次列表刷新时多画一遍。
-  const appliedLayerRef = useRef(layer)
+  // 换层：**等这一层的列表到齐**再重画当前视图。
+  //
+  // 不能在这里直接 `refreshGraph()`：它闭包里的 `domains` 还是上一层（物理层）的，
+  // 而每个域都要按**新层**去取图 —— 云 VPC 在新层下全是空壳，合出来就是
+  // 「域还在、主机全没了」，端侧真正有数据的兜底域反而没被取。
+  // 所以只记下「换了层」，等 `load` 把新列表写进 state 后再按新列表重选。
+  const viewLayerRef = useRef(layer)
+  const pendingLayerRef = useRef<NetworkLayer | null>(null)
   useEffect(() => {
-    if (appliedLayerRef.current === layer) return
-    appliedLayerRef.current = layer
-    refreshGraph()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (viewLayerRef.current === layer) return
+    viewLayerRef.current = layer
+    pendingLayerRef.current = layer
   }, [layer])
+
+  useEffect(() => {
+    if (pendingLayerRef.current !== layer || domainsLayer !== layer || domains === null) return
+    // 在别的 tab 换的层：等切到拓扑页再重画，待办不能提前清掉。
+    if (active !== 'topology') return
+    pendingLayerRef.current = null
+    // 还没选过域时交给上面「默认选第一个有主机的域」的 effect，避免两边各取一次。
+    if (!graphAll && !graphDomain) return
+    if (graphAll) {
+      // 可画的域集合会随层变化（物理层是几个 VPC，容器桥层只剩兜底域），
+      // 必须用新列表重新合图，而不是沿用旧的域集合。
+      selectAll(domains)
+      return
+    }
+    // 当前域在新层下还有内容就留在它上面，否则落到第一个有内容的域，别停在空画布。
+    const current = graphDomain ? domains.find((domain) => domain.id === graphDomain.id) : null
+    if (current && isUsedDomain(current)) {
+      selectDomain(current)
+      return
+    }
+    const fallback = allViewDomains(domains)[0]
+    if (fallback) {
+      selectDomain(fallback)
+      return
+    }
+    // 整层都没内容：留在当前域上重取一次，让「这一层没有可画的设备」说话，
+    // 而不是继续显示上一层那张图。
+    if (current) selectDomain(current)
+  }, [active, domains, domainsLayer, graphAll, graphDomain, layer, selectAll, selectDomain])
 
   // tab 的副标题兼一眼摘要：原来四张统计卡上的数字挪到这里，跟着 tab 一起出现。
   const hints: Record<NetworkSection, string> = {
@@ -683,7 +734,6 @@ export function NetworkPage({
             {active === 'topology' ? (
               <Card
                 title="VPC 拓扑"
-                subtitle="一个地址空间里的子网与设备：VPC 框 → 子网泳道 → 主机块。双击主机进入进程/服务视图，点子网名进入网段视图；选「全视角」把多个真实 VPC 画在一张图里（不含 Default-VPC 空壳）。"
                 aside={
                   <select
                     value={graphAll ? ALL_VPC_KEY : (graphDomain?.id ?? '')}
@@ -731,7 +781,13 @@ export function NetworkPage({
                   <>
                     {graphError ? <ErrorBanner>{graphError}</ErrorBanner> : null}
                     {graphLoading ? <p className="muted">正在读取拓扑…</p> : null}
-                    {graph ? (
+                    {graph && graph.nodes.length === 0 && !graphLoading ? (
+                      <Empty
+                        title="这一层没有可画的设备"
+                        hint="当前网络层下这个域没有主机或网段。切回其它网络层，或用「全视角」看有内容的那一层。"
+                      />
+                    ) : null}
+                    {graph && graph.nodes.length > 0 ? (
                       <div style={{ height: 'calc(100vh - 360px)', minHeight: 520, display: 'flex' }}>
                         <NetworkDomainDiagram
                           graph={graph}
