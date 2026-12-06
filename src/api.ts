@@ -7,7 +7,17 @@
 import type { HostProcessTopologyGraph } from '@dayu-sec/wist-atlas-graph'
 import { getToken, notifyTenantRejected, notifyUnauthorized } from './auth'
 import { hostListPath, retireHostPath, type HostLifecycle } from './hostLifecycle'
+import type { NetworkLayer } from './networkLayer'
 import { withTenant } from './tenant'
+
+/**
+ * 网络观测的层级：主机在物理网络里的位置 / 容器运行时造的桥 / 隧道与 VPN。
+ *
+ * 服务端默认 `physical`；容器桥（`docker0` / `br-*`）和 overlay（`wt0` / `wg0`）
+ * 是真实的网络，但不是「这台机在哪个 VPC」—— 分开看，别混进一张图。
+ */
+export type { NetworkLayer } from './networkLayer'
+export { NETWORK_LAYERS, normalizeNetworkLayer } from './networkLayer'
 
 /** 每个数据源的可用状态。`not_configured` 不是错误 —— 是「这个域还没接」。 */
 export type SourceStateName = 'ok' | 'unavailable' | 'not_configured'
@@ -772,20 +782,6 @@ export async function getNetworkDomains(
   )
   return unwrapAtlas(body).networkDomains
 }
-
-/**
- * 网络观测的层级：主机在物理网络里的位置 / 容器运行时造的桥 / 隧道与 VPN。
- *
- * 服务端默认 `physical`；容器桥（`docker0` / `br-*`）和 overlay（`wt0` / `wg0`）
- * 是真实的网络，但不是「这台机在哪个 VPC」—— 分开看，别混进一张图。
- */
-export type NetworkLayer = 'physical' | 'container' | 'overlay'
-
-export const NETWORK_LAYERS: { id: NetworkLayer; label: string; hint: string }[] = [
-  { id: 'physical', label: '物理', hint: '主机在物理 / 云上网络里的位置' },
-  { id: 'container', label: '容器桥', hint: 'docker0 / br-* / cni0 这些运行时造的桥' },
-  { id: 'overlay', label: 'VPN / overlay', hint: 'wt0 / wg0 / tun* / tailscale* 这些隧道' },
-]
 
 /** 弹性公网 IP（含绑定目标）。默认隐藏云上已释放的。 */
 export async function getElasticIps(): Promise<ElasticIpItem[]> {

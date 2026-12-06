@@ -293,9 +293,24 @@ export default function App() {
         <NetworkPage
           // tab 走路由：`#/network/subnets` 刷新 / 分享都回到同一屏；VPC 是默认视图，留在 `#/network`。
           section={route.segments[0]}
-          onSection={(section) =>
-            navigate(section === 'vpc' ? '/network' : `/network/${section}`)
-          }
+          // 层也进路由：`#/network/topology?layer=container` 刷新 / 分享都能回到同一层。
+          layer={route.query.get('layer') ?? undefined}
+          onSection={(section) => {
+            const params = new URLSearchParams(route.query)
+            const suffix = params.toString()
+            const base = section === 'vpc' ? '/network' : `/network/${section}`
+            navigate(suffix ? `${base}?${suffix}` : base)
+          }}
+          onLayer={(layer) => {
+            const params = new URLSearchParams(route.query)
+            // 物理层是默认值，不往 URL 里写（短 URL、分享出去就是默认视图）。
+            if (layer === 'physical') params.delete('layer')
+            else params.set('layer', layer)
+            const section = route.segments[0]
+            const suffix = params.toString()
+            const base = !section || section === 'vpc' ? '/network' : `/network/${section}`
+            navigate(suffix ? `${base}?${suffix}` : base)
+          }}
           // 从清单跳到拓扑：带上网段或主机，落页即定位，不用再让人去粘贴 UUID。
           onOpenTopology={({ networkId, hostId }) => {
             const params = new URLSearchParams()

@@ -10,6 +10,7 @@ import {
   getElasticIps,
   getNetworkDomains,
   getNetworkDomainTopology,
+  normalizeNetworkLayer,
   type AtlasHostItem,
   type ElasticIpItem,
   type NetworkDomainItem,
@@ -209,20 +210,25 @@ function normalizeSection(raw: string | undefined): NetworkSection {
  */
 export function NetworkPage({
   section,
+  layer: layerParam,
   onSection,
+  onLayer,
   onOpenTopology,
 }: {
   /** 当前 tab 来自路由的路径段（`#/network/<section>`）。 */
   section?: string
+  /** 看哪一层网络（路由 `?layer=`）：物理 / 容器桥 / VPN overlay。 */
+  layer?: string
   onSection: (section: NetworkSection) => void
+  onLayer: (layer: NetworkLayer) => void
   onOpenTopology: (target: { networkId?: string; hostId?: string }) => void
 }) {
   const theme = useAppTheme()
   const [domains, setDomains] = useState<NetworkDomainItem[] | null>(null)
   const [ips, setIps] = useState<ElasticIpItem[] | null>(null)
   const [hosts, setHosts] = useState<AtlasHostItem[] | null>(null)
-  // 看哪一层网络：物理（默认）/ 容器桥 / VPN overlay。
-  const [layer, setLayer] = useState<NetworkLayer>('physical')
+  // 层是**路由状态**：刷新 / 分享都能回到同一层。
+  const layer = normalizeNetworkLayer(layerParam)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -509,7 +515,7 @@ export function NetworkPage({
               NETWORK_LAYERS.find((item) => item.id === layer)?.hint ?? '网络观测的层级'
             }
             value={layer}
-            onChange={(event) => setLayer(event.target.value as NetworkLayer)}
+            onChange={(event) => onLayer(event.target.value as NetworkLayer)}
           >
             {NETWORK_LAYERS.map((item) => (
               <option key={item.id} value={item.id}>

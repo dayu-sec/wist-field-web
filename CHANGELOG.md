@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 0.7.11 · 2026-12-06
+
+- **网络层进了路由**：`#/network/topology?layer=container` 刷新 / 分享都回到同一层；
+  切 tab 时保留已选的层。物理层是默认值，不写进 URL。非法值一律回物理层。
+- 层相关的纯函数（`normalizeNetworkLayer` / `NETWORK_LAYERS`）拆到 `src/networkLayer.ts`
+  并补单测。
+
 ## 0.7.10 · 2026-12-06
 
 - **网络资产页可以分层看了**：右上角新增「网络层」选择（物理 / 容器桥 / VPN overlay），
