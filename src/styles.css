@@ -1152,6 +1152,48 @@ a:focus-visible {
  * 三个通道共享一条横向条：label 是通道名，hint 用一句话说清各自的信封。
  * ========================================================================== */
 
+/* tab 行右侧挂一个「看哪一层」的选择器：与 tab 条同一水平线、同一套盒子样式，
+   切 tab 时不用回页头找。窄窗口下两者各自换行，选择器落到下一行仍紧贴 tab。 */
+.tabs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.tabs-row .tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tabs-row__layer {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.tabs-row__layer-label {
+  color: var(--text-2);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* 全局 `select { width: 100% }` 在 flex 行里会把这条拉满，这里收回自动宽度。 */
+.tabs-row__layer select {
+  width: auto;
+  min-height: 26px;
+  padding: 2px 6px;
+  font-size: 12.5px;
+}
+
 .tabs {
   display: flex;
   flex-wrap: wrap;

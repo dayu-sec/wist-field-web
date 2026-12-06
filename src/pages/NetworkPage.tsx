@@ -508,53 +508,60 @@ export function NetworkPage({
         </>
       }
       actions={
-        <>
-          <select
-            aria-label="网络层"
-            title={
-              NETWORK_LAYERS.find((item) => item.id === layer)?.hint ?? '网络观测的层级'
-            }
-            value={layer}
-            onChange={(event) => onLayer(event.target.value as NetworkLayer)}
-          >
-            {NETWORK_LAYERS.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="button button--ghost button--sm"
-            onClick={() => {
-              void load()
-              refreshGraph()
-            }}
-            disabled={loading}
-          >
-            {loading ? '同步中…' : '刷新'}
-          </button>
-        </>
+        <button
+          type="button"
+          className="button button--ghost button--sm"
+          onClick={() => {
+            void load()
+            refreshGraph()
+          }}
+          disabled={loading}
+        >
+          {loading ? '同步中…' : '刷新'}
+        </button>
       }
     >
       {error ? <ErrorBanner>{error}</ErrorBanner> : null}
 
       <Block wide>
         <div className="stack">
-          <div className="tabs" role="tablist" aria-label="网络资产视图">
-            {SECTIONS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={active === item.id}
-                className={`tabs__item${active === item.id ? ' tabs__item--active' : ''}`}
-                onClick={() => onSection(item.id)}
+          <div className="tabs-row">
+            <div className="tabs" role="tablist" aria-label="网络资产视图">
+              {SECTIONS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active === item.id}
+                  className={`tabs__item${active === item.id ? ' tabs__item--active' : ''}`}
+                  onClick={() => onSection(item.id)}
+                >
+                  <span className="tabs__label">{item.label}</span>
+                  <span className="tabs__hint">{hints[item.id]}</span>
+                </button>
+              ))}
+            </div>
+            {/* 层是看画布的前置选择：贴在 tab 行右侧，切 tab / 看画布时都在视线里。
+                原来放在页头 actions 里，窄窗口下标题行纵向排列，容易被挤到视线之外。 */}
+            <label
+              className="tabs-row__layer"
+              title={
+                NETWORK_LAYERS.find((item) => item.id === layer)?.hint ?? '网络观测的层级'
+              }
+            >
+              <span className="tabs-row__layer-label">网络层</span>
+              <select
+                aria-label="网络层"
+                value={layer}
+                onChange={(event) => onLayer(event.target.value as NetworkLayer)}
               >
-                <span className="tabs__label">{item.label}</span>
-                <span className="tabs__hint">{hints[item.id]}</span>
-              </button>
-            ))}
+                {NETWORK_LAYERS.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           <div
