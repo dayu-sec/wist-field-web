@@ -5,6 +5,7 @@ import NetworkDomainDiagram from '@dayu-sec/wist-atlas-graph/network-domain'
 import '@dayu-sec/wist-atlas-graph/styles.css'
 import {
   ApiError,
+  NETWORK_LAYERS,
   getAtlasHosts,
   getElasticIps,
   getNetworkDomains,
@@ -12,6 +13,7 @@ import {
   type AtlasHostItem,
   type ElasticIpItem,
   type NetworkDomainItem,
+  type NetworkLayer,
   type NetworkSegmentItem,
 } from '../api'
 import { useAppTheme } from '../theme'
@@ -219,6 +221,8 @@ export function NetworkPage({
   const [domains, setDomains] = useState<NetworkDomainItem[] | null>(null)
   const [ips, setIps] = useState<ElasticIpItem[] | null>(null)
   const [hosts, setHosts] = useState<AtlasHostItem[] | null>(null)
+  // 看哪一层网络：物理（默认）/ 容器桥 / VPN overlay。
+  const [layer, setLayer] = useState<NetworkLayer>('physical')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -234,32 +238,37 @@ export function NetworkPage({
   // 快速连点两个 VPC 时，先发的请求可能后回；只认最后一次点击。
   const graphRequestRef = useRef<string | null>(null)
 
-  const selectDomain = useCallback((domain: NetworkDomainItem) => {
-    graphRequestRef.current = domain.id
-    setGraphAll(false)
-    setGraphDomain(domain)
-    setGraph(null)
-    setGraphError(null)
-    setGraphSelectedNodeId(null)
-    setGraphLoading(true)
-    void getNetworkDomainTopology(domain.id)
-      .then((value) => {
-        if (graphRequestRef.current === domain.id) setGraph(value)
-      })
-      .catch((err) => {
-        if (graphRequestRef.current === domain.id) setGraphError(errorText(err))
-      })
-      .finally(() => {
-        if (graphRequestRef.current === domain.id) setGraphLoading(false)
-      })
-  }, [])
+  const selectDomain = useCallback(
+    (domain: NetworkDomainItem) => {
+      graphRequestRef.current = domain.id
+      setGraphAll(false)
+      setGraphDomain(domain)
+      setGraph(null)
+      setGraphError(null)
+      setGraphSelectedNodeId(null)
+      setGraphLoading(true)
+      void getNetworkDomainTopology(domain.id, layer)
+        .then((value) => {
+          if (graphRequestRef.current === domain.id) setGraph(value)
+        })
+        .catch((err) => {
+          if (graphRequestRef.current === domain.id) setGraphError(errorText(err))
+        })
+        .finally(() => {
+          if (graphRequestRef.current === domain.id) setGraphLoading(false)
+        })
+    },
+    [layer],
+  )
 
   // 刷新列表时把当前图也刷新（不先清空，避免闪一下）。
   const refreshGraph = useCallback(() => {
     if (graphAll) {
       graphRequestRef.current = ALL_VPC_KEY
       void Promise.all(
-        allViewDomains(domains ?? []).map((domain) => getNetworkDomainTopology(domain.id)),
+        allViewDomains(domains ?? []).map((domain) =>
+          getNetworkDomainTopology(domain.id, layer),
+        ),
       )
         .then((values) => {
           if (graphRequestRef.current === ALL_VPC_KEY) {
@@ -275,7 +284,7 @@ export function NetworkPage({
     const domain = graphDomain
     if (!domain) return
     graphRequestRef.current = domain.id
-    void getNetworkDomainTopology(domain.id)
+    void getNetworkDomainTopology(domain.id, layer)
       .then((value) => {
         if (graphRequestRef.current === domain.id) {
           setGraph(value)
@@ -285,7 +294,7 @@ export function NetworkPage({
       .catch((err) => {
         if (graphRequestRef.current === domain.id) setGraphError(errorText(err))
       })
-  }, [domains, graphAll, graphDomain])
+  }, [domains, graphAll, graphDomain, layer])
 
   // 全视角：每个真实 VPC 各取一张图，再合成一张（各域的子网 / 主机互不重叠）。
   const selectAll = useCallback((list: NetworkDomainItem[]) => {
@@ -301,7 +310,7 @@ export function NetworkPage({
       return
     }
     setGraphLoading(true)
-    void Promise.all(targets.map((domain) => getNetworkDomainTopology(domain.id)))
+    void Promise.all(targets.map((domain) => getNetworkDomainTopology(domain.id, layer)))
       .then((values) => {
         if (graphRequestRef.current === ALL_VPC_KEY) setGraph(mergeDomainGraphs(values))
       })
@@ -311,7 +320,7 @@ export function NetworkPage({
       .finally(() => {
         if (graphRequestRef.current === ALL_VPC_KEY) setGraphLoading(false)
       })
-  }, [])
+  }, [layer])
 
   // VPC 表的「拓扑」按钮：选中该 VPC 并切到独立拓扑 tab。
   const openTopology = useCallback(
@@ -327,7 +336,7 @@ export function NetworkPage({
     try {
       // 三个接口互不依赖：一个失败不该把另外两个也清空。
       const [domainResult, ipResult, hostResult] = await Promise.allSettled([
-        getNetworkDomains(),
+        getNetworkDomains(layer),
         getElasticIps(),
         getAtlasHosts(),
       ])
@@ -342,7 +351,7 @@ export function NetworkPage({
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [layer])
 
   useEffect(() => {
     void load()
@@ -432,6 +441,17 @@ export function NetworkPage({
     return () => window.clearInterval(timer)
   }, [active, graphAll, graphDomain, refreshGraph])
 
+  // 换层：列表由 `load` 的 effect 重取，这里把当前图也按新的一层重画一次。
+  // 用 ref 比依赖数组干净：`refreshGraph` 会因为 `domains` 变化而换身份，
+  // 直接放进依赖会在每次列表刷新时多画一遍。
+  const appliedLayerRef = useRef(layer)
+  useEffect(() => {
+    if (appliedLayerRef.current === layer) return
+    appliedLayerRef.current = layer
+    refreshGraph()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layer])
+
   // tab 的副标题兼一眼摘要：原来四张统计卡上的数字挪到这里，跟着 tab 一起出现。
   const hints: Record<NetworkSection, string> = {
     vpc: domains
@@ -482,17 +502,33 @@ export function NetworkPage({
         </>
       }
       actions={
-        <button
-          type="button"
-          className="button button--ghost button--sm"
-          onClick={() => {
-            void load()
-            refreshGraph()
-          }}
-          disabled={loading}
-        >
-          {loading ? '同步中…' : '刷新'}
-        </button>
+        <>
+          <select
+            aria-label="网络层"
+            title={
+              NETWORK_LAYERS.find((item) => item.id === layer)?.hint ?? '网络观测的层级'
+            }
+            value={layer}
+            onChange={(event) => setLayer(event.target.value as NetworkLayer)}
+          >
+            {NETWORK_LAYERS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="button button--ghost button--sm"
+            onClick={() => {
+              void load()
+              refreshGraph()
+            }}
+            disabled={loading}
+          >
+            {loading ? '同步中…' : '刷新'}
+          </button>
+        </>
       }
     >
       {error ? <ErrorBanner>{error}</ErrorBanner> : null}

@@ -764,12 +764,28 @@ export interface ElasticIpItem {
 }
 
 /** VPC + 子网（含每段主机数）。 */
-export async function getNetworkDomains(): Promise<NetworkDomainItem[]> {
+export async function getNetworkDomains(
+  layer: NetworkLayer = 'physical',
+): Promise<NetworkDomainItem[]> {
   const body = await request<AtlasEnvelope<{ networkDomains: NetworkDomainItem[] }>>(
-    '/api/atlas/network-domains?limit=200',
+    `/api/atlas/network-domains?limit=200&layer=${layer}`,
   )
   return unwrapAtlas(body).networkDomains
 }
+
+/**
+ * 网络观测的层级：主机在物理网络里的位置 / 容器运行时造的桥 / 隧道与 VPN。
+ *
+ * 服务端默认 `physical`；容器桥（`docker0` / `br-*`）和 overlay（`wt0` / `wg0`）
+ * 是真实的网络，但不是「这台机在哪个 VPC」—— 分开看，别混进一张图。
+ */
+export type NetworkLayer = 'physical' | 'container' | 'overlay'
+
+export const NETWORK_LAYERS: { id: NetworkLayer; label: string; hint: string }[] = [
+  { id: 'physical', label: '物理', hint: '主机在物理 / 云上网络里的位置' },
+  { id: 'container', label: '容器桥', hint: 'docker0 / br-* / cni0 这些运行时造的桥' },
+  { id: 'overlay', label: 'VPN / overlay', hint: 'wt0 / wg0 / tun* / tailscale* 这些隧道' },
+]
 
 /** 弹性公网 IP（含绑定目标）。默认隐藏云上已释放的。 */
 export async function getElasticIps(): Promise<ElasticIpItem[]> {
@@ -812,9 +828,10 @@ export interface AtlasHostItem {
  */
 export async function getNetworkDomainTopology(
   domainId: string,
+  layer: NetworkLayer = 'physical',
 ): Promise<HostProcessTopologyGraph> {
   const body = await request<AtlasEnvelope<HostProcessTopologyGraph>>(
-    `/api/atlas/topology/network-domain/${domainId}`,
+    `/api/atlas/topology/network-domain/${domainId}?layer=${layer}`,
   )
   return unwrapAtlas(body)
 }
