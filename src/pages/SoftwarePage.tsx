@@ -239,9 +239,9 @@ export function SoftwarePage() {
         ? loading
           ? '正在读取…'
           : '尚未读取'
-        : groups.software.length < groups.total
-          ? `${groups.software.length} / ${groups.total} 个软件 · 按机器数排序`
-          : `${groups.total} 个软件 · 按机器数排序`
+        : `${groups.software.length < groups.total ? `${groups.software.length} / ${groups.total}` : `${groups.total}`} 个软件 · ${
+            query.trim() || exposedOnly ? '已筛选 · ' : ''
+          }按机器数排序`
 
   return (
     <PageShell
@@ -297,7 +297,7 @@ export function SoftwarePage() {
                 />
               ) : (
                 <>
-                  <div className="statusline">
+                  <div className="filter-bar filter-bar--host">
                     <label className="filter-field">
                       <span className="field__label">主机</span>
                       <select
@@ -368,28 +368,59 @@ export function SoftwarePage() {
             </Card>
           ) : (
             <Card title="按软件看" subtitle={summary}>
-              <div className="statusline">
-                <label className="filter-field">
-                  <span className="field__label">搜索</span>
-                  <input
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    placeholder="包名 / 产品 id"
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                </label>
-                <label className="filter-field">
+              <div className="filter-bar filter-bar--software">
+                <div className="filter-field">
+                  <label className="field__label" htmlFor="software-search">
+                    搜索
+                  </label>
+                  <span className="search-input">
+                    <input
+                      id="software-search"
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                      placeholder="包名 / 产品 id"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    {query ? (
+                      <button
+                        type="button"
+                        className="search-input__clear"
+                        onClick={() => setQuery('')}
+                        aria-label="清空搜索"
+                        title="清空搜索"
+                      >
+                        ×
+                      </button>
+                    ) : null}
+                  </span>
+                </div>
+                <div className="filter-field">
                   <span className="field__label">范围</span>
-                  <span>
+                  <label className="check">
                     <input
                       type="checkbox"
                       checked={exposedOnly}
                       onChange={(event) => setExposedOnly(event.target.checked)}
-                    />{' '}
-                    只看对外服务
-                  </span>
-                </label>
+                    />
+                    <span>只看对外服务</span>
+                  </label>
+                </div>
+                {query.trim() || exposedOnly ? (
+                  <div className="filter-field">
+                    <span className="field__label">操作</span>
+                    <button
+                      type="button"
+                      className="button button--ghost"
+                      onClick={() => {
+                        setQuery('')
+                        setExposedOnly(false)
+                      }}
+                    >
+                      重置筛选
+                    </button>
+                  </div>
+                ) : null}
               </div>
 
               {groups === null ? (
@@ -431,8 +462,8 @@ export function SoftwarePage() {
                           <tr>
                             <th>软件</th>
                             <th>版本分布</th>
-                            <th>机器数</th>
-                            <th>对外</th>
+                            <th className="table__num">机器数</th>
+                            <th className="table__num">对外</th>
                             <th>最近观测</th>
                             <th />
                           </tr>
@@ -447,15 +478,35 @@ export function SoftwarePage() {
                                 ) : null}
                               </td>
                               <td>
-                                {item.versions
-                                  .map(
-                                    (entry) =>
-                                      `${versionText(entry.version)} × ${entry.hostCount}`,
-                                  )
-                                  .join(' · ')}
+                                {item.versions.length === 0 ? (
+                                  <span className="muted">—</span>
+                                ) : (
+                                  <span
+                                    className="chips chips--bounded"
+                                    title={item.versions
+                                      .map(
+                                        (entry) =>
+                                          `${versionText(entry.version)} × ${entry.hostCount}`,
+                                      )
+                                      .join(' · ')}
+                                  >
+                                    {item.versions.slice(0, 3).map((entry, index) => (
+                                      <span
+                                        className="chip"
+                                        key={`${entry.version ?? 'none'}-${index}`}
+                                      >
+                                        {versionText(entry.version)} ×{' '}
+                                        <strong>{entry.hostCount}</strong>
+                                      </span>
+                                    ))}
+                                    {item.versions.length > 3 ? (
+                                      <span className="chip">+{item.versions.length - 3}</span>
+                                    ) : null}
+                                  </span>
+                                )}
                               </td>
-                              <td>{item.hostCount}</td>
-                              <td>
+                              <td className="table__num">{item.hostCount}</td>
+                              <td className="table__num">
                                 {item.exposedHostCount > 0 ? (
                                   <Badge tone="amber">{item.exposedHostCount} 台</Badge>
                                 ) : (

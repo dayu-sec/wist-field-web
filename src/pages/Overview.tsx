@@ -45,13 +45,15 @@ function labelFor(status: string): string {
 /**
  * 每条通道「多久没动静算滞后 / 算断供」。
  *
- * 三条通道的节奏本来就不同：指标是**心跳型**（30 秒一次，断了就是事故），
- * 证据与 Atlas 是**事件型**（没数据是常态）。用一套阈值会把「本来没事件」误报成断供。
+ * 四条通道的节奏本来就不同：指标是**心跳型**（30 秒一次，断了就是事故），
+ * 流量是**窗口型**（每主机每分钟一窗，安静时段也可能没窗口），证据与 Atlas 是**事件型**
+ * （没数据是常态）。用一套阈值会把「本来就没事件」误报成断供。
  */
 const INGEST_FRESHNESS: Record<IngestChannel['id'], { live: number; slow: number }> = {
   metrics: { live: 2 * 60_000, slow: 10 * 60_000 },
   evidence: { live: 10 * 60_000, slow: 60 * 60_000 },
   atlas: { live: 10 * 60_000, slow: 60 * 60_000 },
+  flows: { live: 10 * 60_000, slow: 60 * 60_000 },
 }
 
 /** 通道 → 点开去哪一页（和上面四个域同一套导航）。 */
@@ -59,11 +61,13 @@ const INGEST_TAB: Record<IngestChannel['id'], Tab> = {
   evidence: 'evidence',
   atlas: 'topology',
   metrics: 'metrics',
+  flows: 'flows',
 }
 
-/** 首次拉取前的占位：先把三条通道摆出来，避免整块先消失再出现。 */
+/** 首次拉取前的占位：先把四条通道摆出来，避免整块先消失再出现。 */
 const INGEST_PLACEHOLDER: IngestChannel[] = [
   { id: 'evidence', label: '证据', unit: '条', total: null, received: null, last_at_ms: null, note: null },
+  { id: 'flows', label: '主机流量', unit: '条', total: null, received: null, last_at_ms: null, note: null },
   { id: 'atlas', label: 'Atlas', unit: '条', total: null, received: null, last_at_ms: null, note: null },
   {
     id: 'metrics',

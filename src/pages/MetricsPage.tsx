@@ -39,8 +39,9 @@ const TRAFFIC_FLOORS = [
   { value: 1024 * 1024, label: '低于 1 MiB/s 不显示' },
 ] as const
 
-/** 中间件层的指标名前缀：有契约（见 `wist-metrics` 的 spec 表），等 agentd 开 provider。 */
-const MIDDLEWARE_GROUPS = ['container', 'kafka']
+/** 中间件层的指标名前缀：与 `wist-metrics` spec 的家族一一对应。
+ *  漏掉数据库三个前缀会让页签副标题在「只有库指标」时误报「采集未开」。 */
+const MIDDLEWARE_GROUPS = ['container', 'kafka', 'mysql', 'pg', 'doris']
 
 function errorText(err: unknown): string {
   return err instanceof ApiError ? `${err.message}（${err.code}）` : String(err)

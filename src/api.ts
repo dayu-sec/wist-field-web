@@ -597,7 +597,7 @@ export function getMetricsMiddleware(): Promise<MiddlewareOverview> {
  * `total === null` 表示这个通道没有累计概念（指标只有样本流）或没拿到，原因在 `note` 里。
  */
 export interface IngestChannel {
-  id: 'evidence' | 'atlas' | 'metrics'
+  id: 'evidence' | 'flows' | 'atlas' | 'metrics'
   label: string
   unit: string
   /** 累计写入量（服务端进程内计数器，O(1)）。 */

@@ -260,7 +260,9 @@ textarea {
    1px `--border-strong` 描边（包要无边框）、纵向 6px padding，
    和它旁边那排 28px 无边框按钮完全不是一套。
    `:where()` 是为了不改这条基线的选择器权重（保持 0,0,1）。 */
-input:not(:where(.atlas-graph-root *)),
+/* 文本输入基线。`checkbox` / `radio` / `range` 不是文本框：套上 100% 宽、34px 高和描边
+   会变成一个空黑方块（「只看对外服务」就踩过这个坑），所以显式排除。 */
+input:not(:where(.atlas-graph-root *)):not([type='checkbox']):not([type='radio']):not([type='range']),
 select:not(:where(.atlas-graph-root *)),
 textarea:not(:where(.atlas-graph-root *)) {
   width: 100%;
@@ -279,13 +281,13 @@ textarea:not(:where(.atlas-graph-root *))::placeholder {
   color: var(--text-4);
 }
 
-input:hover:not(:disabled),
+input:hover:not(:disabled):not([type='checkbox']):not([type='radio']),
 select:hover:not(:disabled),
 textarea:hover:not(:disabled) {
   border-color: var(--text-4);
 }
 
-input:focus-visible,
+input:focus-visible:not([type='checkbox']):not([type='radio']),
 select:focus-visible,
 textarea:focus-visible {
   border-color: var(--accent-border);
@@ -2320,6 +2322,100 @@ a:focus-visible {
   color: var(--text-3);
   font-size: 12.5px;
   font-weight: 600;
+}
+
+/* 软件资产：搜索占主位，范围开关跟输入同高，重置只在有筛选时占一格。 */
+.filter-bar--software {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+/* 按主机看只有一台机器的选择：给一个够用但不拉满全宽的宽度。 */
+.filter-bar--host {
+  grid-template-columns: minmax(0, 320px);
+}
+
+/* 输入框里的清空按钮：不改变输入框自身尺寸，只给它右侧留位置。 */
+.search-input {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.search-input input {
+  padding-right: 34px;
+}
+
+.search-input__clear {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  transform: translateY(-50%);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-4);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.search-input__clear:hover {
+  background: var(--overlay-soft);
+  color: var(--text);
+}
+
+.search-input__clear:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: 1px;
+}
+
+/* 布尔筛选：做成和输入框同高的一格，而不是一个裸复选框。 */
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.check:hover {
+  border-color: var(--text-4);
+}
+
+.check:focus-within {
+  border-color: var(--accent-border);
+  box-shadow: var(--ring);
+}
+
+.check input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* 数字列右对齐：同一列的个位数/三位数不再左右跳。 */
+.table .table__num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 版本胶囊可能很多：给一个上限让它们换行，别把整张表撑宽。 */
+.chips--bounded {
+  max-width: 440px;
 }
 
 /* 当前生效的筛选条件：只描述“为什么列表被缩小”，并给一个一键还原。 */
