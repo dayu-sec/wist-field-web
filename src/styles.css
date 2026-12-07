@@ -3134,9 +3134,19 @@ a:focus-visible {
   white-space: nowrap;
 }
 
-.mw-card__agent {
+.mw-card__side {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 52%;
+}
+
+/* 卡头右侧的主机名：写 IP / 主机名（`agent-host-…` 只留在 title 里）。 */
+.mw-card__host {
+  min-width: 0;
   overflow: hidden;
-  margin: -2px 0 2px;
+  color: var(--text-4);
   font-size: 10.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
