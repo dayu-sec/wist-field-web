@@ -17,7 +17,6 @@ import { FlowsPage } from './pages/FlowsPage'
 import { LiveFlowsPage } from './pages/LiveFlowsPage'
 import { HealthPage } from './pages/HealthPage'
 import { OverviewPage } from './pages/Overview'
-import { PlaceholderPage } from './pages/PlaceholderPage'
 import { IngestPage } from './pages/IngestPage'
 import { MetricsPage } from './pages/MetricsPage'
 import { NetworkPage } from './pages/NetworkPage'
@@ -40,7 +39,6 @@ const TABS: Tab[] = [
   'live',
   'metrics',
   'health',
-  'devices',
   'ingest',
 ]
 
@@ -352,23 +350,6 @@ export default function App() {
             // 证据是默认 tab，留在 `#/ingest` 上；其余两个各自有独立地址，可分享。
             navigate(channel === 'evidence' ? '/ingest' : `/ingest/${channel}`)
           }
-        />
-      ) : null}
-
-      {route.tab === 'devices' ? (
-        <PlaceholderPage
-          title="安全设备"
-          summary="网关暴露的安全能力、当前封堵项与生效验证（readback）结果。"
-          missing={[
-            'containment_capabilities 能力广告还只在设计稿里（gateway-capability-contract.md），网关不上报。',
-            '「设备状态」的数据模型未定：是设备在线 + 能力清单，还是封堵规则的当前生效情况。',
-            '中心侧没有设备/封堵状态表，也没有 readback 结果的落点。',
-          ]}
-          plan={[
-            '先落网关能力广告（随 ReportGatewayStatus 加性字段，老网关不报 = 无能力）。',
-            '再落 center 的设备状态查询（C2 读），只读，不做下发。',
-            '最后接 /api/devices 与页面；写操作（封堵/解封）走 security-containment-actions.md 的六道闸，不在本台直接发。',
-          ]}
         />
       ) : null}
     </Shell>

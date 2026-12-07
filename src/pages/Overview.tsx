@@ -5,7 +5,7 @@ import { Badge, Block, ErrorBanner, PageShell, type BadgeTone } from '../compone
 import { formatCount, formatDateTime, formatRelativeTime } from '../format'
 
 /**
- * 概览只放两件事：四个域**接没接上**，以及一条接口可用性汇总。
+ * 概览只放两件事：三个域**接没接上**，以及一条接口可用性汇总。
  * 逐条探活（延迟 / 会话可用率 / 验到哪一层）在「接口可用性」页，
  * 这里不再复制一份表格 —— 同一份信息出现两次，只会让两边都看不过来。
  */
@@ -13,7 +13,6 @@ const SOURCES: { key: string; tab: Tab; label: string; hint: string }[] = [
   { key: 'evidence', tab: 'evidence', label: '证据', hint: 'wist-evidence · 索引与正文' },
   { key: 'atlas', tab: 'topology', label: '资产拓扑', hint: 'wist-atlas · 主机 / 服务 / 进程' },
   { key: 'metrics', tab: 'metrics', label: '运行指标', hint: 'VictoriaMetrics · 计数与采集健康' },
-  { key: 'devices', tab: 'devices', label: '安全设备', hint: '封堵能力与生效验证' },
 ]
 
 function toneFor(status: string): BadgeTone {
@@ -56,7 +55,7 @@ const INGEST_FRESHNESS: Record<IngestChannel['id'], { live: number; slow: number
   flows: { live: 10 * 60_000, slow: 60 * 60_000 },
 }
 
-/** 通道 → 点开去哪一页（和上面四个域同一套导航）。 */
+/** 通道 → 点开去哪一页（和上面三个域同一套导航）。 */
 const INGEST_TAB: Record<IngestChannel['id'], Tab> = {
   evidence: 'evidence',
   atlas: 'topology',
@@ -211,7 +210,7 @@ export function OverviewPage({
   const now = Date.now()
 
   return (
-    <PageShell title="概览" summary="计算区只读视图：四个域各自接没接上；逐条探活看「接口可用性」。">
+    <PageShell title="概览" summary="计算区只读视图：三个域各自接没接上；逐条探活看「接口可用性」。">
       <Block wide>
         <div className="stack">
           {error ? <ErrorBanner>{error}</ErrorBanner> : null}
@@ -242,7 +241,7 @@ export function OverviewPage({
             <div className="ingest__head">
               <span className="ingest__title">数据进来没有</span>
               <span className="ingest__hint">
-                上面四个域说的只是「端点通」；这里看真写进来多少。条满格 = 刚刚写入；
+                上面几张卡说的只是「端点通」；这里看真写进来多少。条满格 = 刚刚写入；
                 「无数据」是查到了、确实没收到，「读取失败」是计数没拿到（原因在卡下）。
               </span>
               <span className="ingest__pulse">每 3 秒刷新</span>

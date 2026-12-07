@@ -14,7 +14,6 @@ export type Tab =
   | 'live'
   | 'metrics'
   | 'health'
-  | 'devices'
   | 'ingest'
 
 /**
@@ -43,16 +42,15 @@ const TAB_LABELS: Record<Tab, string> = {
   live: '实时流量',
   metrics: '运行指标',
   health: '接口可用性',
-  devices: '安全设备',
   ingest: '数据面接入',
 }
 
 /**
  * 导航是**一条平铺的列表**，只用一条分隔线分成两段：
- *   1. 数据域（概览 + 这个台子读的四类数据）—— 与概览页的四张卡一一对应；
+ *   1. 数据域（概览 + 这个台子读的三类数据）—— 与概览页的三张卡一一对应；
  *   2. 平台自身（接口自检 + 数据面怎么接进来）。
  * 不再分「取证 / 资产 / 运行 / 接入」四组：层名和条名重复，而且会把
- * 概览、安全设备这类不属于该层的东西塞进错的组里。
+ * 概览这类不属于该层的东西塞进错的组里。
  */
 const NAV_MAIN: { tab: Tab; icon: ReactNode }[] = [
   { tab: 'overview', icon: <IconOverview /> },
@@ -64,7 +62,6 @@ const NAV_MAIN: { tab: Tab; icon: ReactNode }[] = [
   { tab: 'flows', icon: <IconFlows /> },
   { tab: 'live', icon: <IconLive /> },
   { tab: 'metrics', icon: <IconMetrics /> },
-  { tab: 'devices', icon: <IconDevice /> },
 ]
 
 const NAV_PLATFORM: { tab: Tab; icon: ReactNode }[] = [
@@ -202,15 +199,6 @@ function IconHealth() {
   return (
     <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
       <path d="M1.8 8.6h2.6l1.5-3.9 2.2 7 1.6-3.1h4.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function IconDevice() {
-  return (
-    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-      <path d="M8 1.8 13.2 3.8v4.1c0 3.2-2.2 5.5-5.2 6.3-3-.8-5.2-3.1-5.2-6.3V3.8Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-      <path d="m5.8 8 1.6 1.6 3-3.2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
