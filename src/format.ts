@@ -2,10 +2,16 @@ import type { EvidenceCapabilities } from './api'
 
 /** 字节数 → 可读大小。 */
 export function formatBytes(size: number | null | undefined): string {
-  if (size === null || size === undefined) return '—'
-  if (size < 1024) return `${size} B`
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KiB`
-  return `${(size / (1024 * 1024)).toFixed(1)} MiB`
+  if (size === null || size === undefined || !Number.isFinite(size)) return '—'
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+  let value = size
+  let unit = 0
+  // WAL、磁盘容量、网卡总量天然到 GiB~TiB 级，只做到 MiB 会显示成 `2097152.0 MiB`。
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${units[unit]}`
 }
 
 /**
@@ -25,6 +31,18 @@ export function formatByteRate(value: number | null | undefined): string {
 export function formatCount(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—'
   return new Intl.NumberFormat('zh-CN').format(Math.round(value))
+}
+
+/** 运行时长：`3 天 4 小时` / `4 小时 12 分` / `12 分`。 */
+export function formatUptime(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return '—'
+  const total = Math.floor(seconds)
+  const days = Math.floor(total / 86_400)
+  const hours = Math.floor((total % 86_400) / 3_600)
+  const minutes = Math.floor((total % 3_600) / 60)
+  if (days > 0) return `${days} 天 ${hours} 小时`
+  if (hours > 0) return `${hours} 小时 ${minutes} 分`
+  return `${minutes} 分`
 }
 
 /** 绝对时刻（本地时区，24h）。 */

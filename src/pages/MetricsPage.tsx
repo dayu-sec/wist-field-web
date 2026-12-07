@@ -10,7 +10,16 @@ import {
   type MiddlewareFamily,
   type MiddlewareSample,
 } from '../api'
-import { formatBytes, formatByteRate, formatRelativeTime } from '../format'
+import { formatBytes, formatByteRate, formatCount, formatRelativeTime, formatUptime } from '../format'
+import {
+  dbCardRows,
+  dbInstances,
+  dbOnline,
+  dbSeriesTags,
+  isDbKind,
+  type DbInstance,
+  type DbKind,
+} from '../middlewareDb'
 import {
   Badge,
   Block,
@@ -59,18 +68,6 @@ function formatValue(value: number | null, unit: string): string {
     default:
       return Number.isInteger(value) ? String(value) : value.toFixed(2)
   }
-}
-
-/** 运行时长：`3 天 4 小时` / `4 小时 12 分` / `12 分`。 */
-function formatUptime(seconds: number | null): string {
-  if (seconds === null || !Number.isFinite(seconds)) return '—'
-  const total = Math.floor(seconds)
-  const days = Math.floor(total / 86_400)
-  const hours = Math.floor((total % 86_400) / 3_600)
-  const minutes = Math.floor((total % 3_600) / 60)
-  if (days > 0) return `${days} 天 ${hours} 小时`
-  if (hours > 0) return `${hours} 小时 ${minutes} 分`
-  return `${minutes} 分`
 }
 
 /**
@@ -541,12 +538,22 @@ function serviceRows(agents: MetricsAgent[]): ServiceRow[] {
     )
 }
 
-/** 中间件层：Kafka 按 broker 画卡，其它家族有数据就列表，没数据就一行说明。 */
+/**
+ * 中间件层：Kafka 按 broker 画卡，数据库按**实例**画卡，其余家族走通用指标表。
+ *
+ * 数据库以前只摊成一张「指标名 × 值」的表：PG 一个实例就是 246 条序列，
+ * 看的人得先在一堆 `pg_io_bytes_total{op=…,backend=…}` 里找自己要的数。
+ * 现在跟 broker 一个口径：一个实例一张卡，卡里只放几个读数，明细收进折叠区。
+ */
 function MiddlewarePanel({ families }: { families: MiddlewareFamily[] }) {
   const kafka = families.find((family) => family.kind === 'kafka')
-  const others = families.filter((family) => family.kind !== 'kafka')
-  const quiet = others.filter((family) => family.metrics.length === 0)
-  const noisy = others.filter((family) => family.metrics.length > 0)
+  // 数据库：有数据就画卡（按实例）；没数据进下面那句「未采集」——不假装它不存在。
+  const databases = families.filter((family) => isDbKind(family.kind) && family.metrics.length > 0)
+  // 剩下的家族（容器等）仍然是一张通用表：它们没有「实例」这个概念可拼。
+  const tables = families.filter(
+    (family) => !isDbKind(family.kind) && family.kind !== 'kafka' && family.metrics.length > 0,
+  )
+  const quiet = families.filter((family) => family.kind !== 'kafka' && family.metrics.length === 0)
 
   return (
     <div className="stack">
@@ -559,7 +566,11 @@ function MiddlewarePanel({ families }: { families: MiddlewareFamily[] }) {
         />
       )}
 
-      {noisy.map((family) => (
+      {databases.map((family) => (
+        <DatabasePanel key={family.kind} family={family} />
+      ))}
+
+      {tables.map((family) => (
         <div key={family.kind}>
           <h3 className="mw__title">{family.label}</h3>
           <div className="table-wrap">
@@ -597,6 +608,138 @@ function MiddlewarePanel({ families }: { families: MiddlewareFamily[] }) {
       ) : null}
     </div>
   )
+}
+
+/** 一个数据库家族：头部汇总 + 一实例一张卡 + 明细折叠。 */
+function DatabasePanel({ family }: { family: MiddlewareFamily }) {
+  const kind = family.kind as DbKind
+  const instances = dbInstances(kind, family.metrics)
+  const online = instances.filter((db) => dbOnline(db) === true).length
+  return (
+    <div>
+      <div className="mw__title">
+        {family.label}
+        <span className="mw__summary" style={{ margin: '0 0 0 12px' }}>
+          <span>
+            <strong>{instances.length}</strong> 实例
+          </span>
+          <span className={online < instances.length ? 'mw__bad' : undefined}>
+            <strong>{online}</strong> 在线
+          </span>
+          <span>
+            <strong>{formatCount(family.metrics.length)}</strong> 条序列
+          </span>
+        </span>
+      </div>
+      <div className="mw-grid">
+        {instances.map((db) => (
+          <DatabaseCard key={db.key} db={db} />
+        ))}
+      </div>
+      <details className="details">
+        <summary className="details__summary">全部指标（{family.metrics.length} 条序列）</summary>
+        <div className="details__body table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>指标</th>
+                <th>实例</th>
+                <th>标签</th>
+                <th>值</th>
+              </tr>
+            </thead>
+            <tbody>
+              {family.metrics.map((row, index) => (
+                <tr key={`${row.metric}-${index}`}>
+                  <td>
+                    <code className="mono">{row.metric}</code>
+                  </td>
+                  <td>
+                    <code className="mono">{row.labels.instance ?? row.labels.be ?? '—'}</code>
+                  </td>
+                  <td>
+                    <code className="mono muted">{dbSeriesTags(row) || '—'}</code>
+                  </td>
+                  <td>{formatNumber(row.value)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+  )
+}
+
+/** 一个数据库实例的卡（与 `KafkaPanel` 的 broker 卡同一套视觉）。 */
+function DatabaseCard({ db }: { db: DbInstance }) {
+  const up = dbOnline(db)
+  const readings = dbCardRows(db)
+  // 只画一条占用条（目前只有连接饱和度）：条是「多满」，与主机卡同一规格。
+  const gauge = readings.find((reading) => reading.gauge !== undefined)?.gauge
+  const states = db.byLabel.get('state')
+  return (
+    <div className="mw-card">
+      <div className="mw-card__head">
+        <strong className="mw-card__name">
+          {db.name}
+          <span className="mw-card__owner mono">{DB_KIND_LABEL[db.kind]}</span>
+        </strong>
+        {up === null ? null : (
+          <span className={up ? 'mw-dot mw-dot--ok' : 'mw-dot mw-dot--crit'}>
+            {up ? '在线' : '离线'}
+          </span>
+        )}
+      </div>
+      {db.agent ? <p className="mw-card__agent mono muted">{db.agent}</p> : null}
+      <div className="mw-card__rows">
+        {readings.map((reading) => (
+          <div className="mw-row" key={reading.label}>
+            <span>{reading.label}</span>
+            {reading.hint ? (
+              <span className={reading.bad ? 'mw__bad' : undefined}>
+                <span className="mw-row__parts">
+                  <span>{reading.value}</span>
+                  <span className="muted">{reading.hint}</span>
+                </span>
+              </span>
+            ) : (
+              <span className={reading.bad ? 'mw__bad' : undefined}>{reading.value}</span>
+            )}
+          </div>
+        ))}
+      </div>
+      {gauge === undefined ? null : (
+        <span className="gauge" aria-hidden="true">
+          <span
+            className={`gauge__fill gauge__fill--${percentTone(gauge)}`}
+            style={{ width: `${Math.min(100, Math.max(0, gauge))}%` }}
+          />
+        </span>
+      )}
+      {states && states.size > 0 ? (
+        <div className="mw-card__states">
+          {[...states.entries()]
+            .sort(([left], [right]) => left.localeCompare(right))
+            .map(([state, count]) => (
+              <Badge
+                key={state}
+                // `idle in transaction` 是拿着事务不提交的现场，单独标黄；其余只作分布参考。
+                tone={state === 'idle in transaction' ? 'amber' : 'gray'}
+              >
+                {state} {formatCount(count)}
+              </Badge>
+            ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+const DB_KIND_LABEL: Record<DbInstance['kind'], string> = {
+  mysql: 'MySQL',
+  pg: 'PostgreSQL',
+  doris: 'Doris',
 }
 
 /**
@@ -915,18 +1058,27 @@ export function MetricsPage() {
     const kafka = middleware?.find((family) => family.kind === 'kafka')
     return kafka ? kafkaBrokers(kafka.metrics) : null
   }, [middleware])
-  const middlewareHint =
-    kafkaBrokersLive && kafkaBrokersLive.length > 0
-      ? `${kafkaBrokersLive.length} broker${
-          kafkaBrokersLive.some(
-            (broker) => (broker.values.get('kafka_partition_offline') ?? 0) > 0,
-          )
-            ? ' · 有离线分区'
-            : ''
-        }`
-      : middlewareCatalog.length > 0
-        ? `${middlewareCatalog.length} 个指标`
-        : '采集未开'
+  // tab 副标题也得说库：只看 broker 时，一个只有数据库的站点会永远显示「采集未开」。
+  const dbInstancesLive = useMemo(() => {
+    if (!middleware) return 0
+    let total = 0
+    for (const family of middleware) {
+      if (isDbKind(family.kind)) total += dbInstances(family.kind, family.metrics).length
+    }
+    return total
+  }, [middleware])
+  const middlewareHint = (() => {
+    const parts: string[] = []
+    if (kafkaBrokersLive && kafkaBrokersLive.length > 0) {
+      const offline = kafkaBrokersLive.some(
+        (broker) => (broker.values.get('kafka_partition_offline') ?? 0) > 0,
+      )
+      parts.push(`${kafkaBrokersLive.length} broker${offline ? ' · 有离线分区' : ''}`)
+    }
+    if (dbInstancesLive > 0) parts.push(`${dbInstancesLive} 库`)
+    if (parts.length > 0) return parts.join(' · ')
+    return middlewareCatalog.length > 0 ? `${middlewareCatalog.length} 个指标` : '采集未开'
+  })()
   const windowMinutes = (overview?.window_seconds ?? 300) / 60
 
   // 点上方读数卡 / 服务行 → 切回主机页并高亮那台（滚动由 `selected` 的 effect 负责）。
@@ -1186,7 +1338,7 @@ export function MetricsPage() {
               id="layer-panel-middleware"
               role="tabpanel"
               labelledBy="layer-tab-middleware"
-              subtitle="消息队列按 broker 画卡（在线、角色、分区、日志盘、消费积压）；数据库类有数据时按实例列出，未采集的家族在最后单列 —— 不假装它不存在。"
+              subtitle="消息队列按 broker 画卡、数据库按实例画卡（在线 / 连接 / 锁与阻塞 / 检查点 / IO）；每张卡的明细都能展开；未采集的家族在最后单列 —— 不假装它不存在。"
             >
               {middleware === null ? (
                 <Empty
