@@ -8,6 +8,14 @@ import {
 } from '../api'
 import { Badge, Block, Card, CopyToast, Empty, ErrorBanner, PageShell } from '../components/ui'
 import { useCopyRow } from '../copy'
+import {
+  PLANE_OPTIONS,
+  peerPlane,
+  planeCaption,
+  planeEmptyHint,
+  planeLabel,
+  type FlowPlaneFilter,
+} from '../flowPlanes'
 import { formatBytes, formatDateTime } from '../format'
 
 /** 一页多少行：证据读口默认 500，这里取小一点，翻页按钮才有意义。 */
@@ -68,6 +76,8 @@ function rangeFor(id: WindowId): Range {
 /** 界面上的筛选条件；翻页时必须原样复用，所以它跟着时间窗一起锁进 `applied`。 */
 interface FlowFilters {
   hostId?: string
+  /** 观测面：缺省由服务端决定（`internet`）。`all` 仅列表可用。 */
+  plane?: FlowPlaneFilter
   peer?: string
   direction?: '' | 'in' | 'out'
   protocol?: string
@@ -103,6 +113,7 @@ function flowRowLabel(row: FlowRow): string {
  */
 export function FlowsPage() {
   // 按主机看流量
+  const [plane, setPlane] = useState<FlowPlaneFilter>('internet')
   const [hostId, setHostId] = useState('')
   const [peer, setPeer] = useState('')
   const [direction, setDirection] = useState<'' | 'in' | 'out'>('')
@@ -117,6 +128,7 @@ export function FlowsPage() {
 
   // 按对端反查
   const [addr, setAddr] = useState('')
+  const [peerPlaneFilter, setPeerPlaneFilter] = useState<FlowPlaneFilter>('internet')
   const [peerWindow, setPeerWindow] = useState<WindowId>('24h')
   const [peerHosts, setPeerHosts] = useState<FlowPeerRow[] | null>(null)
   const [peerLoading, setPeerLoading] = useState(false)
@@ -133,6 +145,7 @@ export function FlowsPage() {
       setError(null)
       try {
         const page = await listFlows({
+          plane: query.plane,
           hostId: query.hostId,
           peer: query.peer,
           direction: query.direction,
@@ -161,6 +174,7 @@ export function FlowsPage() {
   const submit = useCallback(() => {
     const query: AppliedQuery = {
       ...rangeFor(windowId),
+      plane,
       hostId: hostId.trim() || undefined,
       peer: peer.trim() || undefined,
       direction: direction || undefined,
@@ -170,7 +184,7 @@ export function FlowsPage() {
     setApplied(query)
     setNextCursor(null)
     void fetchPage(query, null, true)
-  }, [bytesGt, direction, fetchPage, hostId, peer, protocol, windowId])
+  }, [bytesGt, direction, fetchPage, hostId, peer, plane, protocol, windowId])
 
   // 落页先给一屏：默认最近 1 小时、全部主机。空结果本身也是答案（见下面的口径说明）。
   useEffect(() => {
@@ -186,7 +200,13 @@ export function FlowsPage() {
     setPeerError(null)
     try {
       const range = rangeFor(peerWindow)
-      const result = await listFlowPeers({ addr: value, since: range.since, until: range.until })
+      const result = await listFlowPeers({
+        addr: value,
+        // 反查不接受 `all`：两个面在同一个对端上会有逐字相同的窗口。
+        plane: peerPlane(peerPlaneFilter),
+        since: range.since,
+        until: range.until,
+      })
       setPeerHosts(result.hosts)
     } catch (err) {
       setPeerError(errorText(err))
@@ -194,12 +214,12 @@ export function FlowsPage() {
     } finally {
       setPeerLoading(false)
     }
-  }, [addr, peerWindow])
+  }, [addr, peerPlaneFilter, peerWindow])
 
   return (
     <PageShell
       title="主机流量"
-      summary="端侧五元组窗口记录：只采一端是公网的连接；按主机看时间线，或按对端 IP 反查。"
+      summary="端侧五元组窗口记录：按主机看时间线，或按对端 IP 反查；平面可选公网面 / 全流量面。"
       actions={
         <button type="button" className="button button--ghost" onClick={submit} disabled={loading}>
           {loading ? '查询中…' : '刷新'}
@@ -219,6 +239,19 @@ export function FlowsPage() {
                 submit()
               }}
             >
+              <label className="filter-field">
+                <span className="field__label">平面</span>
+                <select
+                  value={plane}
+                  onChange={(event) => setPlane(event.target.value as FlowPlaneFilter)}
+                >
+                  {PLANE_OPTIONS.map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label className="filter-field">
                 <span className="field__label">主机</span>
                 <input
@@ -308,7 +341,7 @@ export function FlowsPage() {
             {rows && rows.length === 0 ? (
               <Empty
                 title="查询成功，但窗口内没有流记录"
-                hint="只采「一端是公网」的连接，只有内网流量的主机没有记录是正常的。读取失败会单独显示红色错误条；这条空态只表示查询成功、结果为空。要确认采集在跑，看主机上 agentd 的 flows.status。"
+                hint={`${planeEmptyHint(plane)}读取失败会单独显示红色错误条。`}
               />
             ) : null}
 
@@ -320,7 +353,7 @@ export function FlowsPage() {
                       <tr>
                         <th>窗口开始</th>
                         <th>主机</th>
-                        <th>网卡</th>
+                        <th>网卡 · 平面</th>
                         <th>方向</th>
                         <th>协议</th>
                         <th>源</th>
@@ -333,7 +366,7 @@ export function FlowsPage() {
                     <tbody>
                       {rows.map((row, index) => (
                         <tr
-                          key={`${row.host_id}-${row.ifname}-${row.srcaddr}-${row.srcport}-${row.dstaddr}-${row.dstport}-${row.window_start}-${index}`}
+                          key={`${row.plane}-${row.host_id}-${row.ifname}-${row.srcaddr}-${row.srcport}-${row.dstaddr}-${row.dstport}-${row.window_start}-${index}`}
                           {...rowProps(row, flowRowLabel(row))}
                         >
                           <td>{formatDateTime(row.window_start)}</td>
@@ -347,6 +380,11 @@ export function FlowsPage() {
                           </td>
                           <td>
                             <code className="mono">{row.ifname}</code>
+                            <div className="table__meta">
+                              <Badge tone={row.plane === 'full' ? 'amber' : 'gray'}>
+                                {planeLabel(row.plane)}
+                              </Badge>
+                            </div>
                           </td>
                           <td>
                             <Badge tone={row.direction === 'out' ? 'green' : 'blue'}>
@@ -441,6 +479,19 @@ export function FlowsPage() {
                   ))}
                 </select>
               </label>
+              <label className="filter-field">
+                <span className="field__label">平面</span>
+                <select
+                  value={peerPlaneFilter}
+                  onChange={(event) => setPeerPlaneFilter(event.target.value as FlowPlaneFilter)}
+                >
+                  {PLANE_OPTIONS.filter((item) => item.value !== 'all').map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <div className="filter-field">
                 <span className="field__label">操作</span>
                 <button
@@ -462,7 +513,7 @@ export function FlowsPage() {
             {peerHosts && peerHosts.length === 0 ? (
               <Empty
                 title="没有主机与这个地址通过流量"
-                hint="可能确实没连接，也可能被采集口径过滤掉了。"
+                hint={`${planeCaption(peerPlane(peerPlaneFilter))}可能确实没连接，也可能被采集口径过滤掉了。`}
               />
             ) : null}
 

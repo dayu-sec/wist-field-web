@@ -6,6 +6,7 @@
 
 import type { HostProcessTopologyGraph } from '@dayu-sec/wist-atlas-graph'
 import { getToken, notifyTenantRejected, notifyUnauthorized } from './auth'
+import type { FlowPlane, FlowPlaneFilter } from './flowPlanes'
 import { hostListPath, retireHostPath, type HostLifecycle } from './hostLifecycle'
 import type { NetworkLayer } from './networkLayer'
 import { withTenant } from './tenant'
@@ -297,6 +298,12 @@ export function contentUrl(id: string): string {
 // `direction` 是**相对主机**的（外发 out / 入站 in），不是相对对端。
 
 export interface FlowRow {
+  /**
+   * 观测面：`internet`（公网面）/ `full`（网卡全流量面）。两族**不可相加**。
+   *
+   * 可选：证据服务 0.7.0 之前不返回这个字段（那时只有公网面）。页面按「公网面」展示。
+   */
+  plane?: string
   host_id: string
   host_name: string | null
   /** 唯一键的一部分：同一五元组在两块网卡上就是两行。 */
@@ -338,6 +345,8 @@ export interface FlowPeerRow {
 }
 
 export interface FlowQuery {
+  /** 观测面：缺省由服务端决定（`internet`）。`all` 仅列表可用。 */
+  plane?: FlowPlaneFilter
   hostId?: string
   /** 对端地址：源 / 宿任一侧命中。 */
   peer?: string
@@ -356,6 +365,7 @@ export interface FlowQuery {
 
 function flowParams(query: FlowQuery): string {
   const params = new URLSearchParams()
+  if (query.plane) params.set('plane', query.plane)
   if (query.hostId) params.set('host_id', query.hostId)
   if (query.peer) params.set('peer', query.peer)
   if (query.direction) params.set('direction', query.direction)
@@ -375,10 +385,13 @@ export function listFlows(query: FlowQuery = {}): Promise<FlowListPage> {
 
 export function listFlowPeers(query: {
   addr: string
+  /** 只看一个面：`all` 会把同一批字节算两遍，服务端会拒。 */
+  plane?: FlowPlane
   since?: string
   until?: string
 }): Promise<{ hosts: FlowPeerRow[] }> {
   const params = new URLSearchParams({ addr: query.addr })
+  if (query.plane) params.set('plane', query.plane)
   if (query.since) params.set('since', query.since)
   if (query.until) params.set('until', query.until)
   return request<{ hosts: FlowPeerRow[] }>(`/api/flows/peers?${params.toString()}`)

@@ -3,6 +3,13 @@ import { ApiError, listFlows, type FlowRow } from '../api'
 import { Badge, Block, Card, CopyToast, Empty, ErrorBanner, PageShell } from '../components/ui'
 import { useCopyRow } from '../copy'
 import { parseExclude } from '../flowFilters'
+import {
+  PLANE_OPTIONS,
+  planeCaption,
+  planeEmptyHint,
+  planeLabel,
+  type FlowPlaneFilter,
+} from '../flowPlanes'
 import { formatBytes, formatDateTime } from '../format'
 
 /** 实时视图：只读「最近一段时间的流记录」，每 10 秒自动刷新。 */
@@ -91,6 +98,7 @@ function errorText(err: unknown): string {
 }
 
 export function LiveFlowsPage() {
+  const [plane, setPlane] = useState<FlowPlaneFilter>('internet')
   const [windowId, setWindowId] = useState<WindowId>('15m')
   const [protocol, setProtocol] = useState('')
   const [direction, setDirection] = useState<'' | 'in' | 'out'>('')
@@ -107,8 +115,8 @@ export function LiveFlowsPage() {
   const { state: copyState, label: copyLabel, rowProps } = useCopyRow()
 
   // 定时器读最新的筛选条件，避免闭包拿到旧值。
-  const filtersRef = useRef({ windowId, protocol, direction, bytesGt, excludeRaw, hostId })
-  filtersRef.current = { windowId, protocol, direction, bytesGt, excludeRaw, hostId }
+  const filtersRef = useRef({ plane, windowId, protocol, direction, bytesGt, excludeRaw, hostId })
+  filtersRef.current = { plane, windowId, protocol, direction, bytesGt, excludeRaw, hostId }
   // 并发保护：筛选变化与自动刷新可能同时在跑，晚到的旧响应不能盖掉新结果。
   const requestSeq = useRef(0)
 
@@ -117,11 +125,13 @@ export function LiveFlowsPage() {
     setLoading(true)
     setError(null)
     try {
-      const { windowId, protocol, direction, bytesGt, excludeRaw, hostId } = filtersRef.current
+      const { plane, windowId, protocol, direction, bytesGt, excludeRaw, hostId } =
+        filtersRef.current
       const exclude = parseExclude(excludeRaw)
       const now = new Date()
       const since = new Date(now.getTime() - windowSeconds(windowId) * 1_000)
       const page = await listFlows({
+        plane,
         since: since.toISOString(),
         until: now.toISOString(),
         limit: 500,
@@ -149,7 +159,7 @@ export function LiveFlowsPage() {
       void load()
     }, FILTER_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-  }, [load, windowId, hostId, excludeRaw, protocol, direction, bytesGt])
+  }, [load, plane, windowId, hostId, excludeRaw, protocol, direction, bytesGt])
 
   // 自动刷新：只由开关控制，窗口切换不重置定时器。
   useEffect(() => {
@@ -170,12 +180,18 @@ export function LiveFlowsPage() {
 
   // 筛选（范围 + 条件）与刷新控制分开：窗口是范围，下面的五项是“条件”。
   const hasActiveFilters =
+    plane !== 'internet' ||
     Boolean(hostId) ||
     Boolean(protocol) ||
     Boolean(direction) ||
     Boolean(bytesGt) ||
     excluded.length > 0
   const activeFilters: string[] = []
+  if (plane !== 'internet') {
+    activeFilters.push(
+      `平面 ${PLANE_OPTIONS.find((item) => item.value === plane)?.label ?? plane}`,
+    )
+  }
   if (hostId) activeFilters.push(`主机 ${selectedHostName}`)
   if (protocol) {
     activeFilters.push(`协议 ${PROTOCOLS.find((item) => item.value === protocol)?.label ?? protocol}`)
@@ -193,6 +209,7 @@ export function LiveFlowsPage() {
   if (excluded.length > 0) activeFilters.push(`排除 ${excluded.length} 个地址`)
 
   const clearFilters = () => {
+    setPlane('internet')
     setHostId('')
     setProtocol('')
     setDirection('')
@@ -210,9 +227,9 @@ export function LiveFlowsPage() {
     <PageShell
       title="实时流量"
       summary={
-        auto
-          ? '五元组窗口记录，每 10 秒自动刷新；只保留一端是公网地址的连接。'
-          : '五元组窗口记录，自动刷新已关闭；只保留一端是公网地址的连接。'
+        (auto
+          ? '五元组窗口记录，每 10 秒自动刷新；'
+          : '五元组窗口记录，自动刷新已关闭；') + planeCaption(plane)
       }
       actions={
         <>
@@ -268,6 +285,19 @@ export function LiveFlowsPage() {
 
           <Card title="流量记录" subtitle="点任意一行可复制该行 JSON。">
             <div className="filter-bar">
+              <label className="filter-field">
+                <span className="field__label">平面</span>
+                <select
+                  value={plane}
+                  onChange={(event) => setPlane(event.target.value as FlowPlaneFilter)}
+                >
+                  {PLANE_OPTIONS.map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label className="filter-field">
                 <span className="field__label">主机</span>
                 <select value={hostId} onChange={(event) => setHostId(event.target.value)}>
@@ -373,9 +403,7 @@ export function LiveFlowsPage() {
                 hint={
                   excluded.length > 0
                     ? `可能都命中了排除条件（${excluded.join('、')}），清空输入框即可恢复。`
-                    : hostId
-                      ? '这台主机可能确实没有「一端是公网」的流量，或数据面还没投递它的 flow；看主机上 agentd 的 flows.status。读取失败会单独显示红色错误条。'
-                      : '读取失败会单独显示红色错误条；这条空态只表示查询成功、结果为空。剩下的两种可能：数据面还没把 flow 投递进来，或窗口内确实没有「一端是公网」的流量；采集有没有在跑，看主机上 agentd 的 flows.status。'
+                    : `${hostId ? `「${selectedHostName}」在这个窗口没有记录。` : ''}${planeEmptyHint(plane)}读取失败会单独显示红色错误条。`
                 }
               />
             ) : null}
@@ -388,7 +416,7 @@ export function LiveFlowsPage() {
                       <tr>
                         <th>窗口开始</th>
                         <th>主机</th>
-                        <th>网卡</th>
+                        <th>网卡 · 平面</th>
                         <th>方向</th>
                         <th>协议</th>
                         <th>源</th>
@@ -400,7 +428,7 @@ export function LiveFlowsPage() {
                     <tbody>
                       {rows.map((row, index) => (
                         <tr
-                          key={`${row.host_id}-${row.ifname}-${row.srcaddr}-${row.srcport}-${row.dstaddr}-${row.dstport}-${row.window_start}-${index}`}
+                          key={`${row.plane}-${row.host_id}-${row.ifname}-${row.srcaddr}-${row.srcport}-${row.dstaddr}-${row.dstport}-${row.window_start}-${index}`}
                           {...rowProps(row, rowLabel(row))}
                         >
                           <td>{formatDateTime(row.window_start)}</td>
@@ -414,6 +442,11 @@ export function LiveFlowsPage() {
                           </td>
                           <td>
                             <code className="mono">{row.ifname}</code>
+                            <div className="table__meta">
+                              <Badge tone={row.plane === 'full' ? 'amber' : 'gray'}>
+                                {planeLabel(row.plane)}
+                              </Badge>
+                            </div>
                           </td>
                           <td>
                             <Badge tone={row.direction === 'out' ? 'green' : 'blue'}>
