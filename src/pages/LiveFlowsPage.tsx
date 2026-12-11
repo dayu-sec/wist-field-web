@@ -284,7 +284,7 @@ export function LiveFlowsPage() {
           </div>
 
           <Card title="流量记录" subtitle="点任意一行可复制该行 JSON。">
-            <div className="filter-bar">
+            <div className="filter-bar filter-bar--flows">
               <label className="filter-field">
                 <span className="field__label">平面</span>
                 <select
@@ -355,7 +355,7 @@ export function LiveFlowsPage() {
                   ))}
                 </select>
               </label>
-              <label className="filter-field">
+              <label className="filter-field filter-field--grow">
                 <span className="field__label">排除 IP</span>
                 <input
                   value={excludeRaw}

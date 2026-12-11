@@ -233,7 +233,7 @@ export function FlowsPage() {
             subtitle="时间窗在点「查询」时锁定；点任意一行可复制该行 JSON。"
           >
             <form
-              className="filter-bar"
+              className="filter-bar filter-bar--flows"
               onSubmit={(event) => {
                 event.preventDefault()
                 submit()
@@ -252,7 +252,7 @@ export function FlowsPage() {
                   ))}
                 </select>
               </label>
-              <label className="filter-field">
+              <label className="filter-field filter-field--grow">
                 <span className="field__label">主机</span>
                 <input
                   value={hostId}
@@ -262,7 +262,7 @@ export function FlowsPage() {
                   spellCheck={false}
                 />
               </label>
-              <label className="filter-field">
+              <label className="filter-field filter-field--grow">
                 <span className="field__label">对端地址</span>
                 <input
                   value={peer}
@@ -316,7 +316,7 @@ export function FlowsPage() {
                   ))}
                 </select>
               </label>
-              <div className="filter-field">
+              <div className="filter-field filter-field--tail">
                 <span className="field__label">操作</span>
                 <button type="submit" className="button button--primary" disabled={loading}>
                   查询
@@ -450,13 +450,13 @@ export function FlowsPage() {
             subtitle="按对端 IP 反查：入站看对方是源、出站看对方是宿，两侧分别汇总。"
           >
             <form
-              className="filter-bar"
+              className="filter-bar filter-bar--flows"
               onSubmit={(event) => {
                 event.preventDefault()
                 void searchPeers()
               }}
             >
-              <label className="filter-field">
+              <label className="filter-field filter-field--grow">
                 <span className="field__label">对端地址</span>
                 <input
                   value={addr}
@@ -492,7 +492,7 @@ export function FlowsPage() {
                   ))}
                 </select>
               </label>
-              <div className="filter-field">
+              <div className="filter-field filter-field--tail">
                 <span className="field__label">操作</span>
                 <button
                   type="submit"

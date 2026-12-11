@@ -2334,6 +2334,43 @@ a:focus-visible {
   grid-template-columns: minmax(0, 320px);
 }
 
+/* 流量筛选条：字段按内容宽度紧凑排列，输入框吃掉剩余宽度，放不下就换行。
+   不用等分网格 —— 枚举下拉只有几个字（「全部协议」），拉满整列只会更空；
+   等分还会让「平面」（「全流量面（指定网卡）」）和「协议」看起来一样宽，
+   反而看不出哪个是主筛选。 */
+.filter-bar--flows {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 14px;
+}
+
+.filter-bar--flows .filter-field {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* 全局 `select { width: 100% }` 在 flex 行里会把每个下拉拉到同一宽度；
+   这里收回内容宽（由最宽的 option 决定），短枚举自然就窄。 */
+.filter-bar--flows .filter-field > select {
+  width: auto;
+  max-width: 15rem;
+}
+
+/* 输入类字段（排除 IP / 对端地址 / 主机 id）：能输长内容，占掉一行剩下的宽度。 */
+.filter-bar--flows .filter-field--grow {
+  flex: 1 1 14rem;
+}
+
+.filter-bar--flows .filter-field--grow > input {
+  width: 100%;
+}
+
+/* 提交 / 清除这类操作：单独靠右，不和筛选条件混在一起。 */
+.filter-bar--flows .filter-field--tail {
+  margin-left: auto;
+}
+
 /* 输入框里的清空按钮：不改变输入框自身尺寸，只给它右侧留位置。 */
 .search-input {
   position: relative;
