@@ -167,6 +167,9 @@ export function getHealth(): Promise<ConsoleHealth> {
  *
  * **没有默认客户**：BFF 故意不回 —— 前端不许自己猜一个，那类退化正是看错客户的来源。
  * `tenants.length > 1` 时页面必须先让用户选。
+ *
+ * 凭据声明了 `resources.tenants`、但与本站点一个客户都不相交时，BFF 回
+ * `403 credential_tenant_scope_empty` —— 那不是「单客户站点」，调用方要单独拦。
  */
 export interface SessionInfo {
   subject: string

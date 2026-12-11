@@ -8,6 +8,7 @@ import {
 } from './auth'
 import { Shell, type Tab } from './components/Shell'
 import { InitGate } from './components/InitGate'
+import { ScopeEmptyGate } from './components/ScopeEmptyGate'
 import { TenantGate } from './components/TenantGate'
 import { TokenGate } from './components/TokenGate'
 import { clearTenant, getTenant } from './tenant'
@@ -82,6 +83,9 @@ export default function App() {
   // 多客户：本令牌能看的客户集合（BFF 只给集合，**不给默认客户**）。
   const [tenants, setTenants] = useState<string[]>([])
   const [tenantRejected, setTenantRejected] = useState<string | null>(null)
+  // 凭据声明了作用域、但与本站点一个客户都不相交（BFF 回 403
+  // `credential_tenant_scope_empty`）。**不是**“单客户站点”，要明确拦住。
+  const [scopeEmpty, setScopeEmpty] = useState<string | null>(null)
   // 当前客户；没选时为 null。`sessionStorage` 是唯一来源（不在这里另存一份 state）。
   const [tenant, setTenantState] = useState<string | null>(() => getTenant())
 
@@ -136,6 +140,7 @@ export default function App() {
     void getSession()
       .then((value) => {
         if (!alive) return
+        setScopeEmpty(null)
         setTenants(value.tenants)
         // 已选的客户不在集合里（令牌换了 / 客户被撤）→ 旧选择作废。
         const current = getTenant()
@@ -145,8 +150,16 @@ export default function App() {
           setTenantRejected(current)
         }
       })
-      .catch(() => {
-        if (alive) setTenants([])
+      .catch((err) => {
+        if (!alive) return
+        setTenants([])
+        // 令牌在本部署上一个客户都没授权：这不是「老 BFF 没有 /api/session」，
+        // 按单客户站点跑会让每个请求都 403，必须直接说出来。
+        if (err instanceof ApiError && err.code === 'credential_tenant_scope_empty') {
+          setScopeEmpty(err.message)
+          return
+        }
+        setScopeEmpty(null)
       })
     return () => {
       alive = false
@@ -192,6 +205,12 @@ export default function App() {
         }}
       />
     )
+  }
+
+  // 令牌在本部署上一个客户都没授权：按单客户站点跑会让页面「能开但全 403」，
+  // 所以在这一层就说清楚（这一档排在选客户之前）。
+  if (scopeEmpty) {
+    return <ScopeEmptyGate detail={scopeEmpty} onSignOut={signOut} />
   }
 
   // 多客户站点：没选客户（或刚被拒）之前不进主界面 —— 所有页面都按客户取数，
