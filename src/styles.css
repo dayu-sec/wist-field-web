@@ -3346,3 +3346,22 @@ a:focus-visible {
   font-size: 12px;
   font-weight: 600;
 }
+
+/* 主机行内的操作：归入 / 改归 + 移出，横排且不换行。 */
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 卡头副标题里的归入目标：不能只是普通文字，得一眼看出往哪儿归。 */
+.unit-target {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.link-button:disabled {
+  color: var(--text-4);
+  cursor: default;
+  text-decoration: none;
+}

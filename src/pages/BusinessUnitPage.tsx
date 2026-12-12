@@ -69,7 +69,6 @@ export function BusinessUnitPage() {
   const [hosts, setHosts] = useState<AtlasHostItem[] | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selectedHosts, setSelectedHosts] = useState<Set<string>>(() => new Set())
-  const [rowTargets, setRowTargets] = useState<Record<string, string>>({})
   const [hostQuery, setHostQuery] = useState('')
   const [onlyUnassigned, setOnlyUnassigned] = useState(false)
   const [editingName, setEditingName] = useState('')
@@ -134,7 +133,7 @@ export function BusinessUnitPage() {
 
   const filteredHosts = useMemo(() => {
     const needle = hostQuery.trim().toLowerCase()
-    return (hosts ?? []).filter((host) => {
+    const rows = (hosts ?? []).filter((host) => {
       const membership = hostMembership.get(host.id)
       if (onlyUnassigned && membership) return false
       if (!needle) return true
@@ -144,11 +143,23 @@ export function BusinessUnitPage() {
         .toLowerCase()
         .includes(needle)
     })
+    // 未归属的排前面：这一页的主任务是先把机器归进去。
+    return rows.sort((left, right) => {
+      const leftAssigned = hostMembership.has(left.id)
+      const rightAssigned = hostMembership.has(right.id)
+      if (leftAssigned !== rightAssigned) return leftAssigned ? 1 : -1
+      return left.hostName.localeCompare(right.hostName, 'zh-Hans-CN')
+    })
   }, [hosts, hostMembership, unitById, hostQuery, onlyUnassigned])
+
+  const unassignedCount = useMemo(
+    () => (hosts ?? []).filter((host) => !hostMembership.has(host.id)).length,
+    [hosts, hostMembership],
+  )
+  const canAssign = selectedUnit?.state === 'active'
 
   const allFilteredSelected =
     filteredHosts.length > 0 && filteredHosts.every((host) => selectedHosts.has(host.id))
-  const selectedVisible = filteredHosts.filter((host) => selectedHosts.has(host.id))
 
   const run = async (key: string, action: () => Promise<void>) => {
     setPending(key)
@@ -230,21 +241,16 @@ export function BusinessUnitPage() {
   }
 
   const onAssignSelected = () => {
-    if (!selectedUnit || selectedVisible.length === 0) return
-    assignHosts(
-      selectedVisible.map((host) => host.id),
-      selectedUnit.id,
-      'assign-selected',
-    )
+    if (!selectedUnit || selectedHosts.size === 0) return
+    assignHosts(Array.from(selectedHosts), selectedUnit.id, 'assign-selected')
   }
 
   const onAssignRow = (hostId: string) => {
-    const target = rowTargets[hostId] ?? hostMembership.get(hostId)?.businessUnitId ?? selectedId
-    if (!target) {
-      setError('请先在右侧选择一个业务单元')
+    if (!selectedUnit || selectedUnit.state !== 'active') {
+      setError('请先在左侧选中一个生效的业务单元')
       return
     }
-    assignHosts([hostId], target, `assign-${hostId}`)
+    assignHosts([hostId], selectedUnit.id, `assign-${hostId}`)
   }
 
   const onUnassign = (membershipId: string) => {
@@ -477,23 +483,35 @@ export function BusinessUnitPage() {
 
       <Block wide>
         <Card
-          title={`主机归属（${filteredHosts.length}/${hosts?.length ?? 0}）`}
-          subtitle="搜索主机 → 勾选后批量归入当前单元；每行也可以单独改归或移出。"
+          title="主机归属"
+          subtitle={
+            <>
+              共 {hosts?.length ?? 0} 台 · 未归属 {unassignedCount} 台
+              {canAssign && selectedUnit ? (
+                <>
+                  {' · 归入目标 '}
+                  <strong className="unit-target">{selectedUnit.name}</strong>
+                </>
+              ) : (
+                ' · 先在左侧选中一个生效的业务单元'
+              )}
+            </>
+          }
           aside={
-            <div className="page-actions">
-              <button
-                type="button"
-                className="button button--primary button--sm"
-                onClick={onAssignSelected}
-                disabled={
-                  !selectedUnit || selectedVisible.length === 0 || pending === 'assign-selected'
-                }
-              >
-                {pending === 'assign-selected'
-                  ? '归入中…'
-                  : `归入当前单元（${selectedVisible.length}）`}
-              </button>
-            </div>
+            <button
+              type="button"
+              className="button button--primary button--sm"
+              onClick={onAssignSelected}
+              disabled={
+                !canAssign || selectedHosts.size === 0 || pending === 'assign-selected'
+              }
+            >
+              {pending === 'assign-selected'
+                ? '归入中…'
+                : canAssign && selectedUnit
+                  ? `归入「${selectedUnit.name}」（${selectedHosts.size}）`
+                  : '归入选中主机'}
+            </button>
           }
         >
           <div className="filter-bar filter-bar--unit-hosts">
@@ -518,7 +536,7 @@ export function BusinessUnitPage() {
               </select>
             </label>
             <div className="filter-field">
-              <span className="field__label">批量</span>
+              <span className="field__label">批量选择</span>
               <button
                 type="button"
                 className="button button--ghost button--sm"
@@ -552,8 +570,7 @@ export function BusinessUnitPage() {
                     </th>
                     <th>主机</th>
                     <th>machine_id</th>
-                    <th>当前业务单元</th>
-                    <th>改归 / 归入</th>
+                    <th>业务单元</th>
                     <th>操作</th>
                   </tr>
                 </thead>
@@ -563,10 +580,8 @@ export function BusinessUnitPage() {
                     const currentUnit = membership
                       ? unitById.get(membership.businessUnitId)
                       : undefined
-                    const target =
-                      rowTargets[host.id] ??
-                      membership?.businessUnitId ??
-                      (selectedUnit?.state === 'active' ? selectedUnit.id : '')
+                    const isTarget = membership?.businessUnitId === selectedUnit?.id
+                    const rowPending = pending === `assign-${host.id}`
                     return (
                       <tr key={host.id}>
                         <td>
@@ -578,7 +593,9 @@ export function BusinessUnitPage() {
                           />
                         </td>
                         <td>{host.hostName}</td>
-                        <td>{host.machineId ?? '—'}</td>
+                        <td className={host.machineId ? 'mono' : 'muted'}>
+                          {host.machineId ?? '—'}
+                        </td>
                         <td>
                           {currentUnit ? (
                             <Badge tone={membership ? sourceTone(membership.source) : 'gray'}>
@@ -588,61 +605,43 @@ export function BusinessUnitPage() {
                                 : ''}
                             </Badge>
                           ) : (
-                            <span>未归属</span>
+                            <span className="muted">未归属</span>
                           )}
                         </td>
                         <td>
-                          <div className="page-actions">
-                            <select
-                              value={target}
-                              onChange={(event) =>
-                                setRowTargets((current) => ({
-                                  ...current,
-                                  [host.id]: event.target.value,
-                                }))
-                              }
-                              aria-label={`选择 ${host.hostName} 的业务单元`}
-                            >
-                              <option value="">选择业务单元</option>
-                              {(units ?? [])
-                                .filter((unit) => unit.state === 'active')
-                                .map((unit) => (
-                                  <option key={unit.id} value={unit.id}>
-                                    {unit.name}
-                                  </option>
-                                ))}
-                            </select>
-                            <button
-                              type="button"
-                              className="button button--primary button--sm"
-                              onClick={() => onAssignRow(host.id)}
-                              disabled={
-                                !target ||
-                                target === membership?.businessUnitId ||
-                                pending === `assign-${host.id}`
-                              }
-                            >
-                              {pending === `assign-${host.id}`
-                                ? '处理中…'
-                                : membership
-                                  ? '改归'
-                                  : '归入'}
-                            </button>
+                          <div className="row-actions">
+                            {!membership ? (
+                              <button
+                                type="button"
+                                className="button button--primary button--sm"
+                                onClick={() => onAssignRow(host.id)}
+                                disabled={!canAssign || rowPending}
+                              >
+                                {rowPending ? '归入中…' : '归入'}
+                              </button>
+                            ) : isTarget ? (
+                              <span className="muted">已是本单元</span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="button button--ghost button--sm"
+                                onClick={() => onAssignRow(host.id)}
+                                disabled={!canAssign || rowPending}
+                              >
+                                {rowPending ? '改归中…' : '改归到此'}
+                              </button>
+                            )}
+                            {membership ? (
+                              <button
+                                type="button"
+                                className="link-button"
+                                onClick={() => onUnassign(membership.id)}
+                                disabled={pending === `unassign-${membership.id}`}
+                              >
+                                {pending === `unassign-${membership.id}` ? '移出中…' : '移出'}
+                              </button>
+                            ) : null}
                           </div>
-                        </td>
-                        <td>
-                          {membership ? (
-                            <button
-                              type="button"
-                              className="button button--ghost button--sm"
-                              onClick={() => onUnassign(membership.id)}
-                              disabled={pending === `unassign-${membership.id}`}
-                            >
-                              {pending === `unassign-${membership.id}` ? '移出中…' : '移出'}
-                            </button>
-                          ) : (
-                            <span>—</span>
-                          )}
                         </td>
                       </tr>
                     )
