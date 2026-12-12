@@ -101,25 +101,6 @@ export function isSystemService(label: string): boolean {
   return SYSTEM_SERVICE_PREFIXES.some((prefix) => name.startsWith(prefix))
 }
 
-/**
- * 去掉系统服务节点，以及因此悬空的边。
- *
- * 其它类型的节点原样保留（主机 / 网段 / 网域）。
- */
-export function withoutSystemServices<N extends TopologyNodeLike, E extends TopologyEdgeLike>(
-  nodes: N[],
-  edges: E[],
-): { nodes: N[]; edges: E[] } {
-  const visible = nodes.filter(
-    (node) => node.kind !== 'service' || !isSystemService(node.label),
-  )
-  const ids = new Set(visible.map((node) => node.id))
-  return {
-    nodes: visible,
-    edges: edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target)),
-  }
-}
-
 // ---------------------------------------------------------------------------
 // 业务单元结构图：四列泳道（网域 → 网段 → 主机 → 服务）的纯布局计算
 // ---------------------------------------------------------------------------

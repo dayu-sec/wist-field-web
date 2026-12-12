@@ -3505,6 +3505,10 @@ a:focus-visible {
   background: var(--warn);
 }
 
+.bu-topology__dot--system {
+  background: var(--text-4);
+}
+
 .bu-topology__scroll {
   max-height: 560px;
   overflow: auto;
@@ -3579,6 +3583,17 @@ a:focus-visible {
   background: var(--warn-soft);
 }
 
+/* 系统服务：留在图上，但降对比度，和业务服务区分开。 */
+.bu-topology__node--system {
+  border-color: var(--border-strong);
+  background: var(--overlay-soft);
+}
+
+.bu-topology__node--system .bu-topology__label {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
 .bu-topology__label {
   overflow: hidden;
   color: var(--text);
@@ -3600,20 +3615,4 @@ a:focus-visible {
 .bu-topology--page .bu-topology__scroll {
   min-height: 360px;
   max-height: calc(100vh - 340px);
-}
-
-/* 结构页头部的开关（隐藏系统服务）：跟按钮同高，不抢视觉。 */
-.toggle-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-2);
-  font-size: 12.5px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.toggle-inline input {
-  margin: 0;
-  accent-color: var(--accent);
 }

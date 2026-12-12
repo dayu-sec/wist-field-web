@@ -13,7 +13,6 @@ import {
   membersOfUnit,
   sortHostsByName,
   unassignedHosts,
-  withoutSystemServices,
 } from './businessUnitView.ts'
 
 const memberships = [
@@ -173,27 +172,6 @@ test('系统服务识别：k8s / 容器运行时 / 监控 agent 默认隐藏，�
   for (const name of ['mysql', 'redis', 'nginx', 'traefik', 'java', 'wparsex']) {
     assert.equal(isSystemService(name), false, name)
   }
-})
-
-test('过滤系统服务时一并去掉悬空的边', () => {
-  const nodes = [
-    { id: 'h1', kind: 'host', label: 'host-a' },
-    { id: 'svc-biz', kind: 'service', label: 'mysql' },
-    { id: 'svc-sys', kind: 'service', label: 'kube-proxy' },
-  ]
-  const edges = [
-    { id: 'e1', kind: 'host_service_assoc', source: 'h1', target: 'svc-biz' },
-    { id: 'e2', kind: 'host_service_assoc', source: 'h1', target: 'svc-sys' },
-  ]
-  const visible = withoutSystemServices(nodes, edges)
-  assert.deepEqual(
-    visible.nodes.map((node) => node.id),
-    ['h1', 'svc-biz'],
-  )
-  assert.deepEqual(
-    visible.edges.map((edge) => edge.id),
-    ['e1'],
-  )
 })
 
 test('结构图：空数据不产生节点，但保留三层高度', () => {
