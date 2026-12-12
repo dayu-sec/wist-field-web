@@ -157,3 +157,23 @@ test('结构图：空数据不产生节点，但保留三层高度', () => {
   assert.ok(layout.height > 0)
   assert.ok(layout.width > 0)
 })
+
+test('结构图：一层放不下时按列数换行，而不是横向溢出', () => {
+  const services = Array.from({ length: 5 }, (_, index) => ({
+    id: `svc-${index}`,
+    kind: 'service',
+    label: `svc-${index}`,
+  }))
+  // 410px 只放得下 2 列（190 + 10 + 190 + 10 = 400）。
+  const layout = layoutTopology(services, [], 410)
+  const byId = new Map(layout.nodes.map((node) => [node.id, node]))
+
+  assert.equal(byId.get('svc-0').row, 0)
+  assert.equal(byId.get('svc-1').row, 0)
+  assert.equal(byId.get('svc-2').row, 1)
+  assert.equal(byId.get('svc-4').row, 2)
+  assert.equal(byId.get('svc-0').y, byId.get('svc-1').y)
+  assert.ok(byId.get('svc-2').y > byId.get('svc-0').y)
+  assert.ok(byId.get('svc-1').x > byId.get('svc-0').x)
+  assert.equal(layout.width, 390)
+})

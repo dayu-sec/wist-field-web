@@ -120,7 +120,10 @@ export const TOPOLOGY_LANES = [
 const CARD_WIDTH = 190
 const CARD_HEIGHT = 34
 const COLUMN_GAP = 10
-const LANE_GAP = 64
+const ROW_GAP = 10
+const LANE_GAP = 56
+/** 结构页内容区的可用宽度：超过就换行，不靠横向滚动。 */
+const DEFAULT_MAX_WIDTH = 1080
 
 function propertyText(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null
@@ -148,12 +151,14 @@ function topologySublabel(node: TopologyNodeLike): string | null {
  * 把节点按竖向层级排好、把边算成 SVG path。
  *
  * - 第 0 层在最上面（服务），最后一层在最下面（网络）；
- * - 同一层内节点横向铺开并整体居中，层与层之间留出画线的空间；
+ * - 每层按 `maxWidth` 分列，放不下就**换行**（服务动辄十几二十个，横向滚动很难读）；
+ * - 每行整体居中，层与层之间留出画线的空间；
  * - 未知类型（例如网域）不画；端点缺失的边直接丢掉，避免悬空线。
  */
 export function layoutTopology(
   nodes: TopologyNodeLike[],
   edges: TopologyEdgeLike[],
+  maxWidth: number = DEFAULT_MAX_WIDTH,
 ): TopologyLayout {
   const laneIndex = new Map<string, number>(
     TOPOLOGY_LANES.map((lane, index) => [lane.kind, index]),
@@ -168,23 +173,35 @@ export function layoutTopology(
     lane.sort((left, right) => left.label.localeCompare(right.label, 'zh-Hans-CN'))
   }
 
-  const laneWidths = lanes.map(
-    (lane) => Math.max(0, lane.length * (CARD_WIDTH + COLUMN_GAP) - COLUMN_GAP),
+  const columns = Math.max(
+    1,
+    Math.floor((maxWidth + COLUMN_GAP) / (CARD_WIDTH + COLUMN_GAP)),
   )
-  const width = Math.max(CARD_WIDTH, ...laneWidths)
+  // 每层按列数折成多行；层高由行数决定。
+  const laneRows = lanes.map((lane) => Math.ceil(lane.length / columns))
+  const laneHeights = laneRows.map((rows) =>
+    rows === 0 ? 0 : rows * (CARD_HEIGHT + ROW_GAP) - ROW_GAP,
+  )
+  const widestRow = Math.min(columns, Math.max(1, ...lanes.map((lane) => lane.length)))
+  const width = Math.min(maxWidth, widestRow * (CARD_WIDTH + COLUMN_GAP) - COLUMN_GAP)
 
   const positioned = new Map<string, TopologyLayoutNode>()
   const layoutNodes: TopologyLayoutNode[] = []
+  let laneTop = 0
   lanes.forEach((lane, index) => {
-    const offset = Math.round((width - laneWidths[index]) / 2)
-    const y = index * (CARD_HEIGHT + LANE_GAP)
-    lane.forEach((node, column) => {
+    const laneHeight = laneHeights[index]
+    lane.forEach((node, position) => {
+      const row = Math.floor(position / columns)
+      const column = position % columns
+      const inRow = Math.min(columns, lane.length - row * columns)
+      const rowWidth = inRow * (CARD_WIDTH + COLUMN_GAP) - COLUMN_GAP
+      const offset = Math.round((width - rowWidth) / 2)
       const positionedNode: TopologyLayoutNode = {
         ...node,
         lane: index,
-        row: column,
+        row,
         x: offset + column * (CARD_WIDTH + COLUMN_GAP),
-        y,
+        y: laneTop + row * (CARD_HEIGHT + ROW_GAP),
         width: CARD_WIDTH,
         height: CARD_HEIGHT,
         sublabel: topologySublabel(node),
@@ -192,6 +209,7 @@ export function layoutTopology(
       positioned.set(node.id, positionedNode)
       layoutNodes.push(positionedNode)
     })
+    laneTop += laneHeight + LANE_GAP
   })
 
   const layoutEdges: TopologyLayoutEdge[] = []
@@ -213,10 +231,11 @@ export function layoutTopology(
     })
   }
 
+  const totalHeight = laneHeights.reduce((sum, height) => sum + height, 0)
   return {
     nodes: layoutNodes,
     edges: layoutEdges,
     width,
-    height: TOPOLOGY_LANES.length * (CARD_HEIGHT + LANE_GAP) - LANE_GAP,
+    height: totalHeight + LANE_GAP * (TOPOLOGY_LANES.length - 1),
   }
 }
