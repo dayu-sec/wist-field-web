@@ -90,19 +90,6 @@ export function BusinessUnitStructurePage({
       summary="自下而上：网域 → 网段 → 主机 → 服务。只取物理网络层；一个单元单次最多展开 200 台主机。"
       actions={
         <>
-          <select
-            value={selectedId ?? ''}
-            onChange={(event) => onSelect(event.target.value)}
-            disabled={!units || units.length === 0}
-            aria-label="切换业务单元"
-          >
-            {(units ?? []).map((unit) => (
-              <option key={unit.id} value={unit.id}>
-                {unit.name}
-                {unit.state !== 'active' ? '（已退役）' : ''}
-              </option>
-            ))}
-          </select>
           <button
             type="button"
             className="button button--ghost button--sm"
@@ -120,33 +107,55 @@ export function BusinessUnitStructurePage({
       {error ? <ErrorBanner>{error}</ErrorBanner> : null}
 
       <Block wide>
-        <Card
-          title={selectedUnit?.name ?? '业务单元结构'}
-          subtitle={
-            metadata
-              ? `服务 ${metadata.serviceCount} · 主机 ${metadata.hostCount} · 网段 ${metadata.segmentCount} · 网域 ${metadata.domainCount}（灰色是系统服务）`
-              : selectedUnit
-                ? '正在加载结构…'
-                : '先在列表里建一个业务单元。'
-          }
-        >
-          {!selectedId ? (
-            <Empty title="还没有业务单元" hint="回到列表页新建一个，再把主机归进去。" />
-          ) : !topology ? (
-            loading ? (
-              <Empty title="正在加载结构…" />
+        <div className="stack">
+          {units && units.length > 0 ? (
+            <div className="tabs" role="tablist" aria-label="业务单元">
+              {units.map((unit) => (
+                <button
+                  key={unit.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={unit.id === selectedId}
+                  className={`tabs__item${unit.id === selectedId ? ' tabs__item--active' : ''}`}
+                  onClick={() => onSelect(unit.id)}
+                >
+                  <span className="tabs__label">{unit.name}</span>
+                  <span className="tabs__hint">
+                    {unit.state === 'active' ? `${unit.hostCount} 台主机` : '已退役'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          <Card
+            title={selectedUnit?.name ?? '业务单元结构'}
+            subtitle={
+              metadata
+                ? `服务 ${metadata.serviceCount} · 主机 ${metadata.hostCount} · 网段 ${metadata.segmentCount} · 网域 ${metadata.domainCount}（灰色是系统服务）`
+                : selectedUnit
+                  ? '正在加载结构…'
+                  : '先在列表里建一个业务单元。'
+            }
+          >
+            {!selectedId ? (
+              <Empty title="还没有业务单元" hint="回到列表页新建一个，再把主机归进去。" />
+            ) : !topology ? (
+              loading ? (
+                <Empty title="正在加载结构…" />
+              ) : (
+                <Empty title="没有拿到结构数据" hint="稍后重试，或检查这个单元是否有主机。" />
+              )
+            ) : topology.nodes.length === 0 ? (
+              <Empty
+                title="这个单元还没有可画的节点"
+                hint="还没有归属主机，或主机没有网络 / 服务信息。"
+              />
             ) : (
-              <Empty title="没有拿到结构数据" hint="稍后重试，或检查这个单元是否有主机。" />
-            )
-          ) : topology.nodes.length === 0 ? (
-            <Empty
-              title="这个单元还没有可画的节点"
-              hint="还没有归属主机，或主机没有网络 / 服务信息。"
-            />
-          ) : (
-            <BusinessUnitTopologyDiagram topology={topology} fullHeight />
-          )}
-        </Card>
+              <BusinessUnitTopologyDiagram topology={topology} fullHeight />
+            )}
+          </Card>
+        </div>
       </Block>
     </PageShell>
   )
