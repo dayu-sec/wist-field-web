@@ -13,6 +13,7 @@ import {
   membersOfUnit,
   sortHostsByName,
   unassignedHosts,
+  withoutSystemServices,
 } from './businessUnitView.ts'
 
 const memberships = [
@@ -200,4 +201,25 @@ test('结构图：一层放不下时按列数换行，而不是横向溢出', ()
   assert.ok(byId.get('svc-2').y > byId.get('svc-0').y)
   assert.ok(byId.get('svc-1').x > byId.get('svc-0').x)
   assert.equal(layout.width, 390)
+})
+
+test('只看业务服务：系统服务节点和它的边一起移除', () => {
+  const nodes = [
+    { id: 'h1', kind: 'host', label: 'host-a' },
+    { id: 'svc-biz', kind: 'service', label: 'mysql' },
+    { id: 'svc-sys', kind: 'service', label: 'kube-proxy' },
+  ]
+  const edges = [
+    { id: 'e1', kind: 'host_service_assoc', source: 'h1', target: 'svc-biz' },
+    { id: 'e2', kind: 'host_service_assoc', source: 'h1', target: 'svc-sys' },
+  ]
+  const visible = withoutSystemServices(nodes, edges)
+  assert.deepEqual(
+    visible.nodes.map((node) => node.id),
+    ['h1', 'svc-biz'],
+  )
+  assert.deepEqual(
+    visible.edges.map((edge) => edge.id),
+    ['e1'],
+  )
 })

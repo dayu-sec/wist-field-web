@@ -3616,3 +3616,19 @@ a:focus-visible {
   min-height: 360px;
   max-height: calc(100vh - 340px);
 }
+
+/* 结构页头部的开关（只看业务服务）：跟按钮同高。 */
+.toggle-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.toggle-inline input {
+  margin: 0;
+  accent-color: var(--accent);
+}

@@ -1,6 +1,11 @@
 import { useMemo } from 'react'
 import type { BusinessUnitTopology as BusinessUnitTopologyData } from '../api'
-import { isSystemService, layoutTopology, TOPOLOGY_LANES } from '../businessUnitView'
+import {
+  isSystemService,
+  layoutTopology,
+  TOPOLOGY_LANES,
+  withoutSystemServices,
+} from '../businessUnitView'
 
 /**
  * 业务单元结构图：自下而上三层（网络 → 主机 → 服务）+ 连线。
@@ -11,18 +16,28 @@ import { isSystemService, layoutTopology, TOPOLOGY_LANES } from '../businessUnit
 export function BusinessUnitTopologyDiagram({
   topology,
   fullHeight = false,
+  onlyBusinessServices = false,
 }: {
   topology: BusinessUnitTopologyData
   /** 独立页里让画布吃掉剩余高度；卡片里保持固定上限。 */
   fullHeight?: boolean
+  /** 只画业务服务：系统组件连同它的边一起收起来。 */
+  onlyBusinessServices?: boolean
 }) {
+  const visible = useMemo(
+    () =>
+      onlyBusinessServices
+        ? withoutSystemServices(topology.nodes, topology.edges)
+        : { nodes: topology.nodes, edges: topology.edges },
+    [topology, onlyBusinessServices],
+  )
   const layout = useMemo(
-    () => layoutTopology(topology.nodes, topology.edges),
-    [topology],
+    () => layoutTopology(visible.nodes, visible.edges),
+    [visible],
   )
   // 自上而下：服务 → 主机 → 网段 → 网域。
   const counts = TOPOLOGY_LANES.map(
-    (lane) => topology.nodes.filter((node) => node.kind === lane.kind).length,
+    (lane) => visible.nodes.filter((node) => node.kind === lane.kind).length,
   )
   const systemServiceCount = topology.nodes.filter(
     (node) => node.kind === 'service' && isSystemService(node.label),

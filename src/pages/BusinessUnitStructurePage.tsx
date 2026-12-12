@@ -33,6 +33,7 @@ export function BusinessUnitStructurePage({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
+  const [onlyBusinessServices, setOnlyBusinessServices] = useState(true)
 
   const selectedId = useMemo(() => {
     if (!units || units.length === 0) return null
@@ -98,6 +99,14 @@ export function BusinessUnitStructurePage({
           >
             {loading ? '刷新中…' : '刷新'}
           </button>
+          <label className="toggle-inline">
+            <input
+              type="checkbox"
+              checked={onlyBusinessServices}
+              onChange={(event) => setOnlyBusinessServices(event.target.checked)}
+            />
+            只看业务服务
+          </label>
           <button type="button" className="button button--ghost button--sm" onClick={onBack}>
             返回业务单元
           </button>
@@ -132,7 +141,9 @@ export function BusinessUnitStructurePage({
             title={selectedUnit?.name ?? '业务单元结构'}
             subtitle={
               metadata
-                ? `服务 ${metadata.serviceCount} · 主机 ${metadata.hostCount} · 网段 ${metadata.segmentCount} · 网域 ${metadata.domainCount}（灰色是系统服务）`
+                ? `服务 ${metadata.serviceCount} · 主机 ${metadata.hostCount} · 网段 ${metadata.segmentCount} · 网域 ${metadata.domainCount}${
+                    onlyBusinessServices ? ' · 已隐藏系统服务' : '（灰色是系统服务）'
+                  }`
                 : selectedUnit
                   ? '正在加载结构…'
                   : '先在列表里建一个业务单元。'
@@ -152,7 +163,11 @@ export function BusinessUnitStructurePage({
                 hint="还没有归属主机，或主机没有网络 / 服务信息。"
               />
             ) : (
-              <BusinessUnitTopologyDiagram topology={topology} fullHeight />
+              <BusinessUnitTopologyDiagram
+                topology={topology}
+                fullHeight
+                onlyBusinessServices={onlyBusinessServices}
+              />
             )}
           </Card>
         </div>
