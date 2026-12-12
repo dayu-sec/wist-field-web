@@ -25,7 +25,8 @@ function originTone(origin: string): BadgeTone {
 }
 
 function originLabel(origin: string): string {
-  return origin === 'manual' ? '手工' : origin === 'declared' ? 'CMDB' : origin
+  // 当前没有 CMDB 生产方；`declared` 是未来外部声明的预留值。
+  return origin === 'manual' ? '手工' : origin === 'declared' ? '声明' : origin
 }
 
 function sourceTone(source: string): BadgeTone {
@@ -46,7 +47,7 @@ function sourceLabel(source: string): string {
     case 'manual':
       return '手工'
     case 'declared':
-      return 'CMDB'
+      return '声明'
     case 'inferred':
       return '推断'
     default:
