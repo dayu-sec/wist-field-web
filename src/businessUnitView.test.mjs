@@ -9,9 +9,11 @@ import test from 'node:test'
 import {
   filterHosts,
   indexMembershipsByTarget,
+  isSystemService,
   membersOfUnit,
   sortHostsByName,
   unassignedHosts,
+  withoutSystemServices,
 } from './businessUnitView.ts'
 
 const memberships = [
@@ -106,33 +108,35 @@ const topologyEdges = [
   { id: 'e4', kind: 'host_service_assoc', source: 'h1', target: 'missing' },
 ]
 
-test('结构图：自下而上三层（服务 / 主机 / 网络），同层横向居中', () => {
+test('结构图：自下而上四层（服务 / 主机 / 网段 / 网域）', () => {
   const layout = layoutTopology(topologyNodes, topologyEdges)
   const byId = new Map(layout.nodes.map((node) => [node.id, node]))
-  // 网域不单独占一层：节点和它的边都不画。
-  assert.equal(byId.size, 4)
-  assert.equal(byId.has('d1'), false)
+  // 网域单独占一层，不再并进网段；未知类型仍然不画。
+  assert.equal(byId.size, 5)
   assert.equal(byId.has('x1'), false)
 
   assert.equal(byId.get('svc1').lane, 0)
   assert.equal(byId.get('h1').lane, 1)
   assert.equal(byId.get('s1').lane, 2)
+  assert.equal(byId.get('d1').lane, 3)
 
-  // 服务在最上面，网络在最下面。
+  // 服务在最上面，网域在最下面。
   assert.ok(byId.get('svc1').y < byId.get('h1').y)
   assert.ok(byId.get('h1').y < byId.get('s1').y)
+  assert.ok(byId.get('s1').y < byId.get('d1').y)
 
   // 同一层 y 相同、按名称从左到右。
   assert.equal(byId.get('h1').y, byId.get('h2').y)
   assert.ok(byId.get('h1').x < byId.get('h2').x)
 
   assert.equal(byId.get('s1').sublabel, '10.0.1.0/24')
+  assert.equal(byId.get('d1').sublabel, null)
   assert.equal(byId.get('h1').sublabel, 'm1')
   assert.equal(byId.get('svc1').sublabel, 'Data')
 
   assert.deepEqual(
     TOPOLOGY_LANES.map((lane) => lane.label),
-    ['服务', '主机', '网络'],
+    ['服务', '主机', '网段', '网域'],
   )
   assert.ok(layout.height > 0)
   assert.ok(layout.width >= 190)
@@ -140,14 +144,56 @@ test('结构图：自下而上三层（服务 / 主机 / 网络），同层横�
 
 test('结构图：边只连已知端点，跨层时从卡片边缘起笔', () => {
   const layout = layoutTopology(topologyNodes, topologyEdges)
-  // 网域节点不存在，e1 丢弃；e2 主机→网络、e3 主机→服务 保留；e4 端点缺失丢弃。
+  // e1 网域→网段、e2 主机→网段、e3 主机→服务 都保留；e4 端点缺失丢弃。
   assert.deepEqual(
     layout.edges.map((edge) => edge.id),
-    ['e2', 'e3'],
+    ['e1', 'e2', 'e3'],
   )
   for (const edge of layout.edges) {
     assert.match(edge.path, /^M -?\d+ -?\d+ C /)
   }
+})
+
+test('系统服务识别：k8s / 容器运行时 / 监控 agent 默认隐藏，业务组件保留', () => {
+  for (const name of [
+    'calico-node',
+    'chronyd',
+    'containerd',
+    'docker-proxy',
+    'etcd',
+    'kube-apiserver',
+    'kubelet',
+    'node_exporter',
+    'sshd',
+    'systemd-resolved',
+    'wist_agentd-187b5f38dd7fd456 (deleted)',
+  ]) {
+    assert.equal(isSystemService(name), true, name)
+  }
+  for (const name of ['mysql', 'redis', 'nginx', 'traefik', 'java', 'wparsex']) {
+    assert.equal(isSystemService(name), false, name)
+  }
+})
+
+test('过滤系统服务时一并去掉悬空的边', () => {
+  const nodes = [
+    { id: 'h1', kind: 'host', label: 'host-a' },
+    { id: 'svc-biz', kind: 'service', label: 'mysql' },
+    { id: 'svc-sys', kind: 'service', label: 'kube-proxy' },
+  ]
+  const edges = [
+    { id: 'e1', kind: 'host_service_assoc', source: 'h1', target: 'svc-biz' },
+    { id: 'e2', kind: 'host_service_assoc', source: 'h1', target: 'svc-sys' },
+  ]
+  const visible = withoutSystemServices(nodes, edges)
+  assert.deepEqual(
+    visible.nodes.map((node) => node.id),
+    ['h1', 'svc-biz'],
+  )
+  assert.deepEqual(
+    visible.edges.map((edge) => edge.id),
+    ['e1'],
+  )
 })
 
 test('结构图：空数据不产生节点，但保留三层高度', () => {

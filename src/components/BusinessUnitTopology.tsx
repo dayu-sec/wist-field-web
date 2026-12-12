@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import type { BusinessUnitTopology as BusinessUnitTopologyData } from '../api'
-import { layoutTopology, TOPOLOGY_LANES } from '../businessUnitView'
+import { layoutTopology, TOPOLOGY_LANES, withoutSystemServices } from '../businessUnitView'
 
 /**
  * 业务单元结构图：自下而上三层（网络 → 主机 → 服务）+ 连线。
@@ -11,21 +11,29 @@ import { layoutTopology, TOPOLOGY_LANES } from '../businessUnitView'
 export function BusinessUnitTopologyDiagram({
   topology,
   fullHeight = false,
+  hideSystemServices = false,
 }: {
   topology: BusinessUnitTopologyData
   /** 独立页里让画布吃掉剩余高度；卡片里保持固定上限。 */
   fullHeight?: boolean
+  /** 隐藏节点自身的基础组件（k8s / 容器运行时 / 监控 agent …）。 */
+  hideSystemServices?: boolean
 }) {
-  const layout = useMemo(
-    () => layoutTopology(topology.nodes, topology.edges),
-    [topology],
+  const visible = useMemo(
+    () =>
+      hideSystemServices
+        ? withoutSystemServices(topology.nodes, topology.edges)
+        : { nodes: topology.nodes, edges: topology.edges },
+    [topology, hideSystemServices],
   )
-  // 自上而下：服务 → 主机 → 网络（网域并进网段副标，不单独占层）。
-  const counts = [
-    topology.metadata.serviceCount,
-    topology.metadata.hostCount,
-    topology.metadata.segmentCount,
-  ]
+  const layout = useMemo(
+    () => layoutTopology(visible.nodes, visible.edges),
+    [visible],
+  )
+  // 自上而下：服务 → 主机 → 网段 → 网域。
+  const counts = TOPOLOGY_LANES.map(
+    (lane) => visible.nodes.filter((node) => node.kind === lane.kind).length,
+  )
 
   return (
     <div className={fullHeight ? 'bu-topology bu-topology--page' : 'bu-topology'}>

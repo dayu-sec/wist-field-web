@@ -33,6 +33,7 @@ export function BusinessUnitStructurePage({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
+  const [hideSystemServices, setHideSystemServices] = useState(true)
 
   const selectedId = useMemo(() => {
     if (!units || units.length === 0) return null
@@ -87,7 +88,7 @@ export function BusinessUnitStructurePage({
   return (
     <PageShell
       title="业务单元结构"
-      summary="自下而上：网络（网段）→ 主机 → 服务。只取物理网络层；一个单元单次最多展开 200 台主机。"
+      summary="自下而上：网域 → 网段 → 主机 → 服务。只取物理网络层；一个单元单次最多展开 200 台主机。"
       actions={
         <>
           <select
@@ -111,6 +112,14 @@ export function BusinessUnitStructurePage({
           >
             {loading ? '刷新中…' : '刷新'}
           </button>
+          <label className="toggle-inline">
+            <input
+              type="checkbox"
+              checked={hideSystemServices}
+              onChange={(event) => setHideSystemServices(event.target.checked)}
+            />
+            隐藏系统服务
+          </label>
           <button type="button" className="button button--ghost button--sm" onClick={onBack}>
             返回业务单元
           </button>
@@ -124,7 +133,9 @@ export function BusinessUnitStructurePage({
           title={selectedUnit?.name ?? '业务单元结构'}
           subtitle={
             metadata
-              ? `服务 ${metadata.serviceCount} · 主机 ${metadata.hostCount} · 网段 ${metadata.segmentCount} · 网域 ${metadata.domainCount}`
+              ? `服务 ${metadata.serviceCount} · 主机 ${metadata.hostCount} · 网段 ${metadata.segmentCount} · 网域 ${metadata.domainCount}${
+                  hideSystemServices ? ' · 已隐藏系统服务' : ''
+                }`
               : selectedUnit
                 ? '正在加载结构…'
                 : '先在列表里建一个业务单元。'
@@ -144,7 +155,11 @@ export function BusinessUnitStructurePage({
               hint="还没有归属主机，或主机没有网络 / 服务信息。"
             />
           ) : (
-            <BusinessUnitTopologyDiagram topology={topology} fullHeight />
+            <BusinessUnitTopologyDiagram
+              topology={topology}
+              fullHeight
+              hideSystemServices={hideSystemServices}
+            />
           )}
         </Card>
       </Block>

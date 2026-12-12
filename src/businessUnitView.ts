@@ -67,6 +67,60 @@ export function sortHostsByName<H extends HostLike>(hosts: H[]): H[] {
 }
 
 // ---------------------------------------------------------------------------
+// 系统 / 基础服务过滤
+//
+// 端侧采集会把每一个监听端口都物化成一个服务，其中大量是节点自身的基础组件
+// （k8s、容器运行时、监控 agent、sshd、chronyd…）。结构图默认隐藏它们，
+// 只留业务服务；开关仍然保留，免得把真正的业务组件误伤后没法自查。
+// ---------------------------------------------------------------------------
+
+const SYSTEM_SERVICE_NAMES = new Set([
+  'calico-node',
+  'chronyd',
+  'containerd',
+  'dhclient',
+  'docker-proxy',
+  'etcd',
+  'kubectl',
+  'kubelet',
+  'netdata',
+  'node_exporter',
+  'snmpd',
+  'sshd',
+  'wfusion',
+  'wparse',
+])
+
+const SYSTEM_SERVICE_PREFIXES = ['systemd', 'kube-', 'wist_agentd']
+
+/** 名称看起来是节点自身的基础/平台组件（不是业务服务）。 */
+export function isSystemService(label: string): boolean {
+  const name = label.trim().toLowerCase()
+  if (!name) return false
+  if (SYSTEM_SERVICE_NAMES.has(name)) return true
+  return SYSTEM_SERVICE_PREFIXES.some((prefix) => name.startsWith(prefix))
+}
+
+/**
+ * 去掉系统服务节点，以及因此悬空的边。
+ *
+ * 其它类型的节点原样保留（主机 / 网段 / 网域）。
+ */
+export function withoutSystemServices<N extends TopologyNodeLike, E extends TopologyEdgeLike>(
+  nodes: N[],
+  edges: E[],
+): { nodes: N[]; edges: E[] } {
+  const visible = nodes.filter(
+    (node) => node.kind !== 'service' || !isSystemService(node.label),
+  )
+  const ids = new Set(visible.map((node) => node.id))
+  return {
+    nodes: visible,
+    edges: edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target)),
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 业务单元结构图：四列泳道（网域 → 网段 → 主机 → 服务）的纯布局计算
 // ---------------------------------------------------------------------------
 
@@ -108,13 +162,14 @@ export interface TopologyLayout {
 }
 
 /**
- * 层级是竖向的：自上而下 = 服务 → 主机 → 网络，对应「服务跑在主机上、主机接在网络里」。
- * 网域（VPC）不单独占一层：它并进网段卡片的副标，避免四层把页面又拉宽一档。
+ * 层级是竖向的：自上而下 = 服务 → 主机 → 网段 → 网域（VPC）。
+ * 网络拆成两层：VPC 是最底层，网段在它上面，主机接在网段上。
  */
 export const TOPOLOGY_LANES = [
   { kind: 'service', label: '服务' },
   { kind: 'host', label: '主机' },
-  { kind: 'network_segment', label: '网络' },
+  { kind: 'network_segment', label: '网段' },
+  { kind: 'network_domain', label: '网域' },
 ] as const
 
 const CARD_WIDTH = 190
@@ -132,12 +187,10 @@ function propertyText(value: unknown): string | null {
 function topologySublabel(node: TopologyNodeLike): string | null {
   const properties = node.properties ?? {}
   switch (node.kind) {
-    case 'network_segment': {
-      const cidr = propertyText(properties.cidr)
-      const domain = propertyText(properties.domainName)
-      if (domain && cidr) return `${domain} · ${cidr}`
-      return cidr ?? domain
-    }
+    case 'network_domain':
+      return propertyText(properties.cidr)
+    case 'network_segment':
+      return propertyText(properties.cidr)
     case 'host':
       return propertyText(properties.machineId)
     case 'service':
