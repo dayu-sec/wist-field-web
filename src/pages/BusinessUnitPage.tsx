@@ -70,7 +70,7 @@ export function BusinessUnitPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selectedHosts, setSelectedHosts] = useState<Set<string>>(() => new Set())
   const [hostQuery, setHostQuery] = useState('')
-  const [onlyUnassigned, setOnlyUnassigned] = useState(false)
+  const [onlyUnassigned, setOnlyUnassigned] = useState(true)
   const [editingName, setEditingName] = useState('')
   const [newName, setNewName] = useState('')
   const [newExternalId, setNewExternalId] = useState('')
@@ -531,8 +531,8 @@ export function BusinessUnitPage() {
                 value={onlyUnassigned ? 'unassigned' : 'all'}
                 onChange={(event) => setOnlyUnassigned(event.target.value === 'unassigned')}
               >
-                <option value="all">全部主机</option>
-                <option value="unassigned">只看未归属</option>
+                <option value="unassigned">只看未归属（{unassignedCount}）</option>
+                <option value="all">全部主机（{hosts?.length ?? 0}）</option>
               </select>
             </label>
             <div className="filter-field">
