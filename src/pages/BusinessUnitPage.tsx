@@ -132,15 +132,20 @@ export function BusinessUnitPage() {
     [units, selectedId],
   )
 
+  // 只在**换单元**时重置视图；刷新（units 数组换了新对象）不该把用户踢回「成员」。
+  const resetKey = selectedId ?? ''
   useEffect(() => {
-    setEditingName(selectedUnit?.name ?? '')
     setEditingUnit(false)
     setPickSelected(new Set())
     setHostQuery('')
     setScope('members')
     setTopology(null)
     setTopologyError(null)
-  }, [selectedUnit])
+  }, [resetKey])
+
+  useEffect(() => {
+    setEditingName(selectedUnit?.name ?? '')
+  }, [selectedUnit?.id, selectedUnit?.name])
 
   // 结构图按需加载：只在切到「结构」时请求，切单元/点刷新会重新拉。
   useEffect(() => {
