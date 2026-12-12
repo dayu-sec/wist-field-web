@@ -857,6 +857,43 @@ export async function getBusinessMemberships(): Promise<BusinessMembershipItem[]
   return unwrapAtlas(body).memberships
 }
 
+/** 业务单元结构图：主机 / 服务 / 网段 / 网域。 */
+export interface BusinessUnitTopologyNode {
+  /** `"<kind>:<uuid>"`，跨类型不撞 id。 */
+  id: string
+  kind: 'host' | 'service' | 'network_segment' | 'network_domain' | string
+  label: string
+  properties?: Record<string, unknown> | null
+}
+
+export interface BusinessUnitTopologyEdge {
+  id: string
+  kind: 'host_network_assoc' | 'network_domain_assoc' | 'host_service_assoc' | string
+  source: string
+  target: string
+}
+
+export interface BusinessUnitTopology {
+  businessUnit: { id: string; name: string }
+  nodes: BusinessUnitTopologyNode[]
+  edges: BusinessUnitTopologyEdge[]
+  metadata: {
+    hostCount: number
+    serviceCount: number
+    segmentCount: number
+    domainCount: number
+    generatedAt: string
+    truncated: boolean
+  }
+}
+
+export async function getBusinessUnitTopology(id: string): Promise<BusinessUnitTopology> {
+  const body = await request<AtlasEnvelope<BusinessUnitTopology>>(
+    `/api/atlas/business-units/${encodeURIComponent(id)}/topology`,
+  )
+  return unwrapAtlas(body)
+}
+
 export async function getBusinessUnit(
   id: string,
 ): Promise<{ unit: BusinessUnitItem; memberships: BusinessMembershipItem[] }> {

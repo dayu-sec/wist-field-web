@@ -5,6 +5,7 @@ import {
   createBusinessUnit,
   getAtlasHosts,
   getBusinessMemberships,
+  getBusinessUnitTopology,
   getBusinessUnits,
   retireBusinessUnit,
   updateBusinessUnit,
@@ -12,6 +13,7 @@ import {
   type AtlasHostItem,
   type BusinessMembershipItem,
   type BusinessUnitItem,
+  type BusinessUnitTopology,
 } from '../api'
 import {
   filterHosts,
@@ -21,6 +23,7 @@ import {
   unassignedHosts,
 } from '../businessUnitView'
 import { formatRelativeTime } from '../format'
+import { BusinessUnitTopologyDiagram } from '../components/BusinessUnitTopology'
 import { Badge, Block, Card, Empty, ErrorBanner, PageShell, type BadgeTone } from '../components/ui'
 
 function errorText(err: unknown): string {
@@ -66,7 +69,7 @@ function stateLabel(state: string): string {
   return state === 'active' ? '生效' : '已退役'
 }
 
-type MemberScope = 'members' | 'unassigned'
+type MemberScope = 'members' | 'unassigned' | 'structure'
 
 /**
  * 业务单元（组视角）：左边是单元列表，右边是这个单元的成员。
@@ -83,6 +86,10 @@ export function BusinessUnitPage() {
   const [scope, setScope] = useState<MemberScope>('members')
   const [hostQuery, setHostQuery] = useState('')
   const [pickSelected, setPickSelected] = useState<Set<string>>(() => new Set())
+  const [topology, setTopology] = useState<BusinessUnitTopology | null>(null)
+  const [topologyLoading, setTopologyLoading] = useState(false)
+  const [topologyError, setTopologyError] = useState<string | null>(null)
+  const [topologyVersion, setTopologyVersion] = useState(0)
   const [editingUnit, setEditingUnit] = useState(false)
   const [editingName, setEditingName] = useState('')
   const [newName, setNewName] = useState('')
@@ -131,7 +138,30 @@ export function BusinessUnitPage() {
     setPickSelected(new Set())
     setHostQuery('')
     setScope('members')
+    setTopology(null)
+    setTopologyError(null)
   }, [selectedUnit])
+
+  // 结构图按需加载：只在切到「结构」时请求，切单元/点刷新会重新拉。
+  useEffect(() => {
+    if (scope !== 'structure' || !selectedUnit) return
+    let cancelled = false
+    setTopologyLoading(true)
+    setTopologyError(null)
+    getBusinessUnitTopology(selectedUnit.id)
+      .then((data) => {
+        if (!cancelled) setTopology(data)
+      })
+      .catch((err) => {
+        if (!cancelled) setTopologyError(errorText(err))
+      })
+      .finally(() => {
+        if (!cancelled) setTopologyLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [scope, selectedUnit, topologyVersion])
 
   const hostById = useMemo(
     () => new Map((hosts ?? []).map((host) => [host.id, host])),
@@ -289,7 +319,10 @@ export function BusinessUnitPage() {
           <button
             type="button"
             className="button button--ghost button--sm"
-            onClick={() => void load()}
+            onClick={() => {
+              setTopologyVersion((current) => current + 1)
+              void load()
+            }}
             disabled={loading}
           >
             {loading ? '刷新中…' : '刷新'}
@@ -485,6 +518,16 @@ export function BusinessUnitPage() {
                       <span className="tabs__hint">{unassigned.length} 台</span>
                     </button>
                   ) : null}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeScope === 'structure'}
+                    className={`tabs__item${activeScope === 'structure' ? ' tabs__item--active' : ''}`}
+                    onClick={() => setScope('structure')}
+                  >
+                    <span className="tabs__label">结构</span>
+                    <span className="tabs__hint">网络 / 主机 / 服务</span>
+                  </button>
                 </div>
 
                 {activeScope === 'members' ? (
@@ -544,6 +587,19 @@ export function BusinessUnitPage() {
                       </p>
                     ) : null}
                     </>
+                  )
+                ) : activeScope === 'structure' ? (
+                  topologyLoading ? (
+                    <Empty title="正在加载结构…" />
+                  ) : topologyError ? (
+                    <ErrorBanner>{topologyError}</ErrorBanner>
+                  ) : topology ? (
+                    <BusinessUnitTopologyDiagram topology={topology} />
+                  ) : (
+                    <Empty
+                      title="还没有结构数据"
+                      hint="这个单元还没有主机，或主机还没有网络 / 服务信息。"
+                    />
                   )
                 ) : (
                   <>

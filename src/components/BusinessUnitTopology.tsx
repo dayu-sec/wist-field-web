@@ -1,0 +1,81 @@
+import { useMemo } from 'react'
+import type { BusinessUnitTopology as BusinessUnitTopologyData } from '../api'
+import { layoutTopology, TOPOLOGY_LANES } from '../businessUnitView'
+
+/**
+ * 业务单元结构图：四列泳道（网域 → 网段 → 主机 → 服务）+ 连线。
+ *
+ * 布局是纯计算（`layoutTopology`），这里只负责画：
+ * 节点绝对定位、边用 SVG path，容器横向/纵向都能滚动。
+ */
+export function BusinessUnitTopologyDiagram({
+  topology,
+}: {
+  topology: BusinessUnitTopologyData
+}) {
+  const layout = useMemo(
+    () => layoutTopology(topology.nodes, topology.edges),
+    [topology],
+  )
+  const counts = [topology.metadata.domainCount, topology.metadata.segmentCount, topology.metadata.hostCount, topology.metadata.serviceCount]
+
+  return (
+    <div className="bu-topology">
+      <div className="bu-topology__summary">
+        {TOPOLOGY_LANES.map((lane, index) => (
+          <span key={lane.kind} className="bu-topology__legend">
+            <span className={`bu-topology__dot bu-topology__dot--${lane.kind}`} />
+            {lane.label}
+            <span className="bu-topology__count">{counts[index]}</span>
+          </span>
+        ))}
+      </div>
+
+      <div className="bu-topology__scroll">
+        <div
+          className="bu-topology__canvas"
+          style={{ width: layout.width, height: layout.height }}
+        >
+          <svg
+            className="bu-topology__edges"
+            width={layout.width}
+            height={layout.height}
+            aria-hidden="true"
+          >
+            {layout.edges.map((edge) => (
+              <path
+                key={edge.id}
+                d={edge.path}
+                className={`bu-topology__edge bu-topology__edge--${edge.kind}`}
+              />
+            ))}
+          </svg>
+          {layout.nodes.map((node) => (
+            <div
+              key={node.id}
+              className={`bu-topology__node bu-topology__node--${node.kind}`}
+              style={{
+                left: node.x,
+                top: node.y,
+                width: node.width,
+                height: node.height,
+              }}
+              title={node.sublabel ? `${node.label} · ${node.sublabel}` : node.label}
+            >
+              <span className="bu-topology__label">{node.label}</span>
+              {node.sublabel ? (
+                <span className="bu-topology__sublabel">{node.sublabel}</span>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {topology.metadata.truncated ? (
+        <p className="field__hint">
+          主机数超过单次上限，结构只画了前 {topology.metadata.hostCount} 台。
+        </p>
+      ) : null}
+    </div>
+  )
+}

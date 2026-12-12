@@ -3451,3 +3451,147 @@ a:focus-visible {
   cursor: default;
   text-decoration: none;
 }
+
+/* ============================================================================
+ * 业务单元结构图：四列泳道（网域 → 网段 → 主机 → 服务）+ SVG 连线
+ * ========================================================================== */
+
+.bu-topology {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bu-topology__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.bu-topology__legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bu-topology__count {
+  color: var(--text-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.bu-topology__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.bu-topology__dot--network_domain {
+  background: var(--info);
+}
+
+.bu-topology__dot--network_segment {
+  background: var(--accent);
+}
+
+.bu-topology__dot--host {
+  background: var(--ok);
+}
+
+.bu-topology__dot--service {
+  background: var(--warn);
+}
+
+.bu-topology__scroll {
+  max-height: 560px;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--overlay-soft);
+}
+
+.bu-topology__canvas {
+  position: relative;
+}
+
+.bu-topology__edges {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.bu-topology__edge {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.2;
+}
+
+.bu-topology__edge--host_network_assoc {
+  stroke: var(--accent-border);
+}
+
+.bu-topology__edge--network_domain_assoc {
+  stroke: var(--border-strong);
+  stroke-dasharray: 4 4;
+}
+
+.bu-topology__edge--host_service_assoc {
+  stroke: var(--warn-border);
+}
+
+.bu-topology__node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.bu-topology__node--network_domain {
+  border-color: var(--info);
+  background: var(--info-soft);
+}
+
+.bu-topology__node--network_segment {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.bu-topology__node--host {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+}
+
+.bu-topology__node--service {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+
+.bu-topology__label {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bu-topology__sublabel {
+  overflow: hidden;
+  color: var(--text-4);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
