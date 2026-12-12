@@ -13,7 +13,6 @@ import {
   type BusinessMembershipItem,
   type BusinessUnitItem,
 } from '../api'
-import { formatRelativeTime } from '../format'
 import { Badge, Block, Card, Empty, ErrorBanner, PageShell, type BadgeTone } from '../components/ui'
 
 function errorText(err: unknown): string {
@@ -306,179 +305,135 @@ export function BusinessUnitPage() {
       {notice ? <div className="banner banner--info">{notice}</div> : null}
 
       <Block wide>
-        <div className="grid grid--2">
-          <Card
-            title={`业务单元（${units?.length ?? 0}）`}
-            subtitle="点一行选中；在右侧看详情、改名或退役。"
-          >
-            {showCreate ? (
-              <div className="filter-bar filter-bar--unit-create">
-                <label className="filter-field">
-                  <span className="field__label">名称</span>
-                  <input
-                    value={newName}
-                    onChange={(event) => setNewName(event.target.value)}
-                    placeholder="例如：电商事业部"
-                    autoFocus
-                  />
-                </label>
-                <label className="filter-field">
-                  <span className="field__label">external_id（可选，创建后不可改）</span>
-                  <input
-                    value={newExternalId}
-                    onChange={(event) => setNewExternalId(event.target.value)}
-                    placeholder="例如：bu-commerce"
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                </label>
-                <div className="filter-field">
-                  <span className="field__label">&nbsp;</span>
-                  <button
-                    type="button"
-                    className="button button--primary"
-                    onClick={onCreate}
-                    disabled={pending === 'create'}
-                  >
-                    {pending === 'create' ? '创建中…' : '创建'}
-                  </button>
-                </div>
-              </div>
-            ) : null}
-
-            {units === null ? (
-              <Empty title="正在加载…" />
-            ) : units.length === 0 ? (
-              <Empty title="还没有业务单元" hint="点右上角「新建业务单元」建第一个。" />
-            ) : (
-              <div className="table-wrap">
-                <table className="table table--clickable">
-                  <thead>
-                    <tr>
-                      <th>名称</th>
-                      <th>external_id</th>
-                      <th>来源</th>
-                      <th className="table__num">主机</th>
-                      <th className="table__num">服务</th>
-                      <th>状态</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {units.map((unit) => (
-                      <tr
-                        key={unit.id}
-                        className={unit.id === selectedId ? 'table__row--selected' : undefined}
-                        onClick={() => setSelectedId(unit.id)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault()
-                            setSelectedId(unit.id)
-                          }
-                        }}
-                        tabIndex={0}
-                      >
-                        <td>{unit.name}</td>
-                        <td className={unit.externalId ? 'mono' : 'muted'}>
-                          {unit.externalId ?? '—'}
-                        </td>
-                        <td>
-                          <Badge tone={originTone(unit.origin)}>{originLabel(unit.origin)}</Badge>
-                        </td>
-                        <td className="table__num">{unit.hostCount}</td>
-                        <td className="table__num">{unit.serviceCount}</td>
-                        <td>
-                          <Badge tone={stateTone(unit.state)}>{stateLabel(unit.state)}</Badge>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
-
-          <Card
-            title={selectedUnit ? `当前单元 · ${selectedUnit.name}` : '当前单元'}
-            subtitle={
-              selectedUnit
-                ? `更新于 ${formatRelativeTime(selectedUnit.updatedAt)}`
-                : '在左侧选一个业务单元。'
-            }
-            aside={
-              selectedUnit && selectedUnit.state === 'active' ? (
+        <Card
+          title={`业务单元（${units?.length ?? 0}）`}
+          subtitle="点一行选中；选中后可在表格下方改名或退役。"
+        >
+          {showCreate ? (
+            <div className="filter-bar filter-bar--unit-create">
+              <label className="filter-field">
+                <span className="field__label">名称</span>
+                <input
+                  value={newName}
+                  onChange={(event) => setNewName(event.target.value)}
+                  placeholder="例如：电商事业部"
+                  autoFocus
+                />
+              </label>
+              <label className="filter-field">
+                <span className="field__label">external_id（可选，创建后不可改）</span>
+                <input
+                  value={newExternalId}
+                  onChange={(event) => setNewExternalId(event.target.value)}
+                  placeholder="例如：bu-commerce"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </label>
+              <div className="filter-field">
+                <span className="field__label">&nbsp;</span>
                 <button
                   type="button"
-                  className="button button--danger button--sm"
+                  className="button button--primary"
+                  onClick={onCreate}
+                  disabled={pending === 'create'}
+                >
+                  {pending === 'create' ? '创建中…' : '创建'}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {units === null ? (
+            <Empty title="正在加载…" />
+          ) : units.length === 0 ? (
+            <Empty title="还没有业务单元" hint="点右上角「新建业务单元」建第一个。" />
+          ) : (
+            <div className="table-wrap">
+              <table className="table table--clickable">
+                <thead>
+                  <tr>
+                    <th>名称</th>
+                    <th>external_id</th>
+                    <th>来源</th>
+                    <th className="table__num">主机</th>
+                    <th className="table__num">服务</th>
+                    <th>状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {units.map((unit) => (
+                    <tr
+                      key={unit.id}
+                      className={unit.id === selectedId ? 'table__row--selected' : undefined}
+                      onClick={() => setSelectedId(unit.id)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault()
+                          setSelectedId(unit.id)
+                        }
+                      }}
+                      tabIndex={0}
+                    >
+                      <td>{unit.name}</td>
+                      <td className={unit.externalId ? 'mono' : 'muted'}>
+                        {unit.externalId ?? '—'}
+                      </td>
+                      <td>
+                        <Badge tone={originTone(unit.origin)}>{originLabel(unit.origin)}</Badge>
+                      </td>
+                      <td className="table__num">{unit.hostCount}</td>
+                      <td className="table__num">{unit.serviceCount}</td>
+                      <td>
+                        <Badge tone={stateTone(unit.state)}>{stateLabel(unit.state)}</Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {selectedUnit ? (
+            <div className="unit-editor">
+              <label className="filter-field unit-editor__name">
+                <span className="field__label">
+                  名称
+                  {selectedUnit.state === 'retired' ? (
+                    <span className="muted">（已退役）</span>
+                  ) : null}
+                </span>
+                <input
+                  value={editingName}
+                  onChange={(event) => setEditingName(event.target.value)}
+                  disabled={selectedUnit.state !== 'active'}
+                />
+              </label>
+              <button
+                type="button"
+                className="button button--primary"
+                onClick={onRename}
+                disabled={
+                  pending === 'rename' ||
+                  selectedUnit.state !== 'active' ||
+                  editingName.trim() === selectedUnit.name
+                }
+              >
+                {pending === 'rename' ? '保存中…' : '保存名称'}
+              </button>
+              {selectedUnit.state === 'active' ? (
+                <button
+                  type="button"
+                  className="button button--danger"
                   onClick={onRetire}
                   disabled={pending === 'retire'}
                 >
                   {pending === 'retire' ? '退役中…' : '退役'}
                 </button>
-              ) : undefined
-            }
-          >
-            {selectedUnit ? (
-              <div className="stack">
-                <label className="filter-field">
-                  <span className="field__label">名称</span>
-                  <input
-                    value={editingName}
-                    onChange={(event) => setEditingName(event.target.value)}
-                    disabled={selectedUnit.state !== 'active'}
-                  />
-                </label>
-                <div className="unit-stats">
-                  <div className="unit-stat">
-                    <span className="unit-stat__value">{selectedUnit.hostCount}</span>
-                    <span className="unit-stat__label">主机</span>
-                  </div>
-                  <div className="unit-stat">
-                    <span className="unit-stat__value">{selectedUnit.serviceCount}</span>
-                    <span className="unit-stat__label">服务</span>
-                  </div>
-                </div>
-                <div className="kv kv--compact">
-                  <span className="field__label">状态</span>
-                  <span className="field__value">
-                    <Badge tone={stateTone(selectedUnit.state)}>
-                      {stateLabel(selectedUnit.state)}
-                    </Badge>
-                  </span>
-                  <span className="field__label">来源</span>
-                  <span className="field__value">
-                    <Badge tone={originTone(selectedUnit.origin)}>
-                      {originLabel(selectedUnit.origin)}
-                    </Badge>
-                  </span>
-                  <span className="field__label">external_id</span>
-                  <span className="field__value">
-                    {selectedUnit.externalId ?? <span className="muted">—</span>}
-                  </span>
-                  <span className="field__label">更新时间</span>
-                  <span className="field__value">
-                    {formatRelativeTime(selectedUnit.updatedAt)}
-                  </span>
-                </div>
-                <div className="page-actions">
-                  <button
-                    type="button"
-                    className="button button--primary"
-                    onClick={onRename}
-                    disabled={
-                      pending === 'rename' ||
-                      selectedUnit.state !== 'active' ||
-                      editingName.trim() === selectedUnit.name
-                    }
-                  >
-                    {pending === 'rename' ? '保存中…' : '保存名称'}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <Empty title="还没有选中业务单元" hint="在左侧点一行；没有的话先新建一个。" />
-            )}
-          </Card>
-        </div>
+              ) : null}
+            </div>
+          ) : null}
+        </Card>
       </Block>
 
       <Block wide>

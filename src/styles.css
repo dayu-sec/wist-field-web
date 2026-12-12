@@ -3303,7 +3303,7 @@ a:focus-visible {
 }
 
 /* ============================================================================
- * 业务单元：左列表 / 右详情 + 全宽主机归属表
+ * 业务单元：单元列表 + 行下编辑条，主机归属一张全宽表
  * ========================================================================== */
 
 /* 新建单元的内联表单：名称给最宽，external_id 次之，按钮只占内容宽。 */
@@ -3316,35 +3316,18 @@ a:focus-visible {
   grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) auto;
 }
 
-/* 详情里的两个计数：与表格数字同感觉，不做成嵌套卡片。 */
-.unit-stats {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.unit-stat {
+/* 选中单元后的编辑条：名称 + 保存 + 退役，只占一行。 */
+.unit-editor {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--overlay-soft);
+  align-items: flex-end;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
 }
 
-.unit-stat__value {
-  color: var(--text);
-  font-size: 20px;
-  font-weight: 700;
-  line-height: 1.2;
-  font-variant-numeric: tabular-nums;
-}
-
-.unit-stat__label {
-  color: var(--text-3);
-  font-size: 12px;
-  font-weight: 600;
+.unit-editor__name {
+  flex: 1 1 260px;
+  max-width: 420px;
 }
 
 /* 主机行内的操作：归入 / 改归 + 移出，横排且不换行。 */
