@@ -3330,17 +3330,137 @@ a:focus-visible {
   max-width: 420px;
 }
 
-/* 主机行内的操作：归入 / 改归 + 移出，横排且不换行。 */
-.row-actions {
+/* 勾选后出现的批量工具条：模仿 GitHub / Gmail 的选择态工具条。 */
+.bulk-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  font-size: 12.5px;
 }
 
-/* 卡头副标题里的归入目标：不能只是普通文字，得一眼看出往哪儿归。 */
-.unit-target {
+.bulk-bar__count {
   color: var(--text);
+  font-weight: 700;
+}
+
+.bulk-bar__clear {
+  margin-left: auto;
+  color: var(--text-3);
+}
+
+/* 行内的业务单元胶囊：点它就能改归（Airtable / Notion 的单选单元格）。 */
+.unit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font: inherit;
+  font-size: 12px;
   font-weight: 600;
+  cursor: pointer;
+}
+
+.unit-chip:hover {
+  border-color: var(--accent);
+}
+
+/* 选业务单元的弹窗：点遮罩或 Esc 关闭。 */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(3 7 18 / 62%);
+}
+
+.modal {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(460px, 100%);
+  max-height: min(640px, 82vh);
+  padding: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.modal__header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.modal__title {
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.modal__hint {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.modal__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+}
+
+.modal__option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.modal__option:hover {
+  background: var(--overlay-soft);
+}
+
+.modal__option--active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.modal__option-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.modal__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .link-button:disabled {
