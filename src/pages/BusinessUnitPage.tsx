@@ -13,19 +13,29 @@ import {
   type BusinessMembershipItem,
   type BusinessUnitItem,
 } from '../api'
+import { formatRelativeTime } from '../format'
 import { Badge, Block, Card, Empty, ErrorBanner, PageShell, type BadgeTone } from '../components/ui'
 
 function errorText(err: unknown): string {
   return err instanceof ApiError ? `${err.message}（${err.code}）` : String(err)
 }
 
-function originTone(origin: string): BadgeTone {
-  return origin === 'manual' ? 'blue' : 'gray'
-}
-
 function originLabel(origin: string): string {
   // 当前没有 CMDB 生产方；`declared` 是未来外部声明的预留值。
   return origin === 'manual' ? '手工' : origin === 'declared' ? '声明' : origin
+}
+
+function sourceTone(source: string): BadgeTone {
+  switch (source) {
+    case 'manual':
+      return 'blue'
+    case 'declared':
+      return 'gray'
+    case 'inferred':
+      return 'amber'
+    default:
+      return 'gray'
+  }
 }
 
 function sourceLabel(source: string): string {
@@ -49,23 +59,24 @@ function stateLabel(state: string): string {
   return state === 'active' ? '生效' : '已退役'
 }
 
+/**
+ * 业务单元（组视角）：左边是单元列表，右边是这个单元的成员。
+ *
+ * 归属关系以「单元 = 组、主机 = 成员」呈现：往单元里加主机走右上角的「添加主机」，
+ * 弹窗里只列未归属主机；成员表里的「移出」把主机退回未归属池。
+ */
 export function BusinessUnitPage() {
   const [units, setUnits] = useState<BusinessUnitItem[] | null>(null)
   const [memberships, setMemberships] = useState<BusinessMembershipItem[] | null>(null)
   const [hosts, setHosts] = useState<AtlasHostItem[] | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [selectedHosts, setSelectedHosts] = useState<Set<string>>(() => new Set())
-  const [hostQuery, setHostQuery] = useState('')
-  const [onlyUnassigned, setOnlyUnassigned] = useState(true)
   const [editingName, setEditingName] = useState('')
   const [newName, setNewName] = useState('')
   const [newExternalId, setNewExternalId] = useState('')
   const [showCreate, setShowCreate] = useState(false)
-  const [assigning, setAssigning] = useState<{
-    hostIds: string[]
-    title: string
-  } | null>(null)
-  const [assignChoice, setAssignChoice] = useState('')
+  const [addOpen, setAddOpen] = useState(false)
+  const [addQuery, setAddQuery] = useState('')
+  const [addSelected, setAddSelected] = useState<Set<string>>(() => new Set())
   const [loading, setLoading] = useState(false)
   const [pending, setPending] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -107,9 +118,9 @@ export function BusinessUnitPage() {
     setEditingName(selectedUnit?.name ?? '')
   }, [selectedUnit])
 
-  const unitById = useMemo(
-    () => new Map((units ?? []).map((unit) => [unit.id, unit])),
-    [units],
+  const hostById = useMemo(
+    () => new Map((hosts ?? []).map((host) => [host.id, host])),
+    [hosts],
   )
 
   const hostMembership = useMemo(() => {
@@ -122,47 +133,37 @@ export function BusinessUnitPage() {
     return map
   }, [memberships])
 
-  const filteredHosts = useMemo(() => {
-    const needle = hostQuery.trim().toLowerCase()
-    const rows = (hosts ?? []).filter((host) => {
-      const membership = hostMembership.get(host.id)
-      if (onlyUnassigned && membership) return false
-      if (!needle) return true
-      const unitName =
-        membership ? unitById.get(membership.businessUnitId)?.name ?? '' : '未归属'
-      return `${host.hostName} ${host.machineId ?? ''} ${unitName}`
-        .toLowerCase()
-        .includes(needle)
-    })
-    // 未归属的排前面：这一页的主任务是先把机器归进去。
-    return rows.sort((left, right) => {
-      const leftAssigned = hostMembership.has(left.id)
-      const rightAssigned = hostMembership.has(right.id)
-      if (leftAssigned !== rightAssigned) return leftAssigned ? 1 : -1
-      return left.hostName.localeCompare(right.hostName, 'zh-Hans-CN')
-    })
-  }, [hosts, hostMembership, unitById, hostQuery, onlyUnassigned])
+  // 当前单元的成员（主机）。
+  const unitMembers = useMemo(() => {
+    if (!selectedId) return []
+    return (memberships ?? [])
+      .filter((membership) => membership.targetKind === 'host' && membership.businessUnitId === selectedId)
+      .map((membership) => ({ membership, host: hostById.get(membership.targetId) }))
+      .sort((left, right) =>
+        (left.host?.hostName ?? '').localeCompare(right.host?.hostName ?? '', 'zh-Hans-CN'),
+      )
+  }, [memberships, selectedId, hostById])
+
+  // 添加主机弹窗的候选：没有任何归属的主机。
+  const candidates = useMemo(() => {
+    const needle = addQuery.trim().toLowerCase()
+    return (hosts ?? [])
+      .filter((host) => !hostMembership.has(host.id))
+      .filter(
+        (host) =>
+          !needle ||
+          `${host.hostName} ${host.machineId ?? ''}`.toLowerCase().includes(needle),
+      )
+      .sort((left, right) => left.hostName.localeCompare(right.hostName, 'zh-Hans-CN'))
+  }, [hosts, hostMembership, addQuery])
+
+  const allCandidatesSelected =
+    candidates.length > 0 && candidates.every((host) => addSelected.has(host.id))
 
   const unassignedCount = useMemo(
     () => (hosts ?? []).filter((host) => !hostMembership.has(host.id)).length,
     [hosts, hostMembership],
   )
-
-  const activeUnits = useMemo(
-    () => (units ?? []).filter((unit) => unit.state === 'active'),
-    [units],
-  )
-
-  const selectedMemberships = useMemo(
-    () =>
-      Array.from(selectedHosts)
-        .map((hostId) => hostMembership.get(hostId))
-        .filter((membership): membership is BusinessMembershipItem => Boolean(membership)),
-    [selectedHosts, hostMembership],
-  )
-
-  const allFilteredSelected =
-    filteredHosts.length > 0 && filteredHosts.every((host) => selectedHosts.has(host.id))
 
   const run = async (key: string, action: () => Promise<void>) => {
     setPending(key)
@@ -213,7 +214,7 @@ export function BusinessUnitPage() {
   const onRetire = () => {
     if (!selectedUnit) return
     const ok = window.confirm(
-      `退役「${selectedUnit.name}」？仍有主机归属时会失败，需要先把主机改归到别的单元。`,
+      `退役「${selectedUnit.name}」？仍有主机归属时会失败，需要先把主机移出。`,
     )
     if (!ok) return
     void run('retire', async () => {
@@ -223,65 +224,21 @@ export function BusinessUnitPage() {
     })
   }
 
-  const assignHosts = (hostIds: string[], unitId: string, key: string) => {
-    const unit = unitById.get(unitId)
-    if (!unit || unit.state !== 'active') {
-      setError('请选择一个生效的业务单元')
-      return
-    }
-    void run(key, async () => {
-      for (const hostId of hostIds) {
-        await upsertBusinessMembership({
-          businessUnitId: unitId,
-          targetKind: 'host',
-          targetId: hostId,
-          primary: true,
-        })
-      }
-      setSelectedHosts(new Set())
-      setAssigning(null)
-      setNotice(`已把 ${hostIds.length} 台主机归入「${unit.name}」`)
-    })
+  const openAdd = () => {
+    if (!selectedUnit || selectedUnit.state !== 'active') return
+    setAddSelected(new Set())
+    setAddQuery('')
+    setAddOpen(true)
   }
 
-  const openAssign = (hostIds: string[], title: string, presetUnitId = '') => {
-    if (hostIds.length === 0) return
-    setAssignChoice(presetUnitId)
-    setAssigning({ hostIds, title })
+  const closeAdd = () => {
+    setAddOpen(false)
+    setAddSelected(new Set())
+    setAddQuery('')
   }
 
-  const confirmAssign = () => {
-    if (!assigning || !assignChoice) return
-    assignHosts(assigning.hostIds, assignChoice, 'assign')
-  }
-
-  const onAssignSelected = () => {
-    openAssign(
-      Array.from(selectedHosts),
-      `把 ${selectedHosts.size} 台主机归入业务单元`,
-    )
-  }
-
-  const onUnassignSelected = () => {
-    if (selectedMemberships.length === 0) return
-    void run('unassign-selected', async () => {
-      for (const membership of selectedMemberships) {
-        await closeBusinessMembership(membership.id)
-      }
-      setSelectedHosts(new Set())
-      setNotice(`已把 ${selectedMemberships.length} 台主机移出业务单元`)
-    })
-  }
-
-  const onUnassign = (membershipId: string) => {
-    void run(`unassign-${membershipId}`, async () => {
-      await closeBusinessMembership(membershipId)
-      setNotice('已移出该主机')
-    })
-  }
-
-  const toggleHost = (hostId: string) => {
-    setSelectedHosts((current) => {
+  const toggleAddHost = (hostId: string) => {
+    setAddSelected((current) => {
       const next = new Set(current)
       if (next.has(hostId)) next.delete(hostId)
       else next.add(hostId)
@@ -289,19 +246,45 @@ export function BusinessUnitPage() {
     })
   }
 
-  const toggleAllFiltered = () => {
-    setSelectedHosts((current) => {
-      if (allFilteredSelected) return new Set()
+  const toggleAllCandidates = () => {
+    setAddSelected((current) => {
       const next = new Set(current)
-      for (const host of filteredHosts) next.add(host.id)
+      for (const host of candidates) {
+        if (allCandidatesSelected) next.delete(host.id)
+        else next.add(host.id)
+      }
       return next
+    })
+  }
+
+  const onAddMembers = () => {
+    if (!selectedUnit || selectedUnit.state !== 'active' || addSelected.size === 0) return
+    const hostIds = Array.from(addSelected)
+    void run('add-members', async () => {
+      for (const hostId of hostIds) {
+        await upsertBusinessMembership({
+          businessUnitId: selectedUnit.id,
+          targetKind: 'host',
+          targetId: hostId,
+          primary: true,
+        })
+      }
+      closeAdd()
+      setNotice(`已把 ${hostIds.length} 台主机加入「${selectedUnit.name}」`)
+    })
+  }
+
+  const onUnassign = (membershipId: string) => {
+    void run(`unassign-${membershipId}`, async () => {
+      await closeBusinessMembership(membershipId)
+      setNotice('已把该主机移出业务单元，它回到未归属池')
     })
   }
 
   return (
     <PageShell
       title="业务单元"
-      summary="录入业务单元，并把主机归到业务单元。业务单元是归属维度，与业务域（架构树）正交。"
+      summary="业务单元是归属维度：左边选一个单元，右边管理它有哪些主机。与业务域（架构树）正交。"
       actions={
         <>
           <button
@@ -326,374 +309,279 @@ export function BusinessUnitPage() {
       {notice ? <div className="banner banner--info">{notice}</div> : null}
 
       <Block wide>
-        <Card
-          title={`业务单元（${units?.length ?? 0}）`}
-          subtitle="点一行选中；选中后可在表格下方改名或退役。"
-        >
-          {showCreate ? (
-            <div className="filter-bar filter-bar--unit-create">
-              <label className="filter-field">
-                <span className="field__label">名称</span>
-                <input
-                  value={newName}
-                  onChange={(event) => setNewName(event.target.value)}
-                  placeholder="例如：电商事业部"
-                  autoFocus
-                />
-              </label>
-              <label className="filter-field">
-                <span className="field__label">external_id（可选，创建后不可改）</span>
-                <input
-                  value={newExternalId}
-                  onChange={(event) => setNewExternalId(event.target.value)}
-                  placeholder="例如：bu-commerce"
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-              </label>
-              <div className="filter-field">
-                <span className="field__label">&nbsp;</span>
-                <button
-                  type="button"
-                  className="button button--primary"
-                  onClick={onCreate}
-                  disabled={pending === 'create'}
-                >
-                  {pending === 'create' ? '创建中…' : '创建'}
-                </button>
+        <div className="grid grid--unit">
+          <Card
+            title={`业务单元（${units?.length ?? 0}）`}
+            subtitle="点一个单元，在右侧管理它的主机。"
+          >
+            {showCreate ? (
+              <div className="unit-create">
+                <label className="filter-field">
+                  <span className="field__label">名称</span>
+                  <input
+                    value={newName}
+                    onChange={(event) => setNewName(event.target.value)}
+                    placeholder="例如：电商事业部"
+                    autoFocus
+                  />
+                </label>
+                <label className="filter-field">
+                  <span className="field__label">external_id（可选，创建后不可改）</span>
+                  <input
+                    value={newExternalId}
+                    onChange={(event) => setNewExternalId(event.target.value)}
+                    placeholder="例如：bu-commerce"
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </label>
+                <div className="row-actions">
+                  <button
+                    type="button"
+                    className="button button--primary button--sm"
+                    onClick={onCreate}
+                    disabled={pending === 'create'}
+                  >
+                    {pending === 'create' ? '创建中…' : '创建'}
+                  </button>
+                  <button
+                    type="button"
+                    className="button button--ghost button--sm"
+                    onClick={() => setShowCreate(false)}
+                  >
+                    取消
+                  </button>
+                </div>
               </div>
-            </div>
-          ) : null}
+            ) : null}
 
-          {units === null ? (
-            <Empty title="正在加载…" />
-          ) : units.length === 0 ? (
-            <Empty title="还没有业务单元" hint="点右上角「新建业务单元」建第一个。" />
-          ) : (
-            <div className="table-wrap">
-              <table className="table table--clickable">
-                <thead>
-                  <tr>
-                    <th>名称</th>
-                    <th>external_id</th>
-                    <th>来源</th>
-                    <th className="table__num">主机</th>
-                    <th className="table__num">服务</th>
-                    <th>状态</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {units.map((unit) => (
-                    <tr
-                      key={unit.id}
-                      className={unit.id === selectedId ? 'table__row--selected' : undefined}
-                      onClick={() => setSelectedId(unit.id)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault()
-                          setSelectedId(unit.id)
-                        }
-                      }}
-                      tabIndex={0}
-                    >
-                      <td>{unit.name}</td>
-                      <td className={unit.externalId ? 'mono' : 'muted'}>
-                        {unit.externalId ?? '—'}
-                      </td>
-                      <td>
-                        <Badge tone={originTone(unit.origin)}>{originLabel(unit.origin)}</Badge>
-                      </td>
-                      <td className="table__num">{unit.hostCount}</td>
-                      <td className="table__num">{unit.serviceCount}</td>
-                      <td>
+            {units === null ? (
+              <Empty title="正在加载…" />
+            ) : units.length === 0 ? (
+              <Empty title="还没有业务单元" hint="点右上角「新建业务单元」建第一个。" />
+            ) : (
+              <div className="unit-list">
+                {units.map((unit) => (
+                  <button
+                    key={unit.id}
+                    type="button"
+                    className={
+                      unit.id === selectedId
+                        ? 'unit-list__item unit-list__item--active'
+                        : 'unit-list__item'
+                    }
+                    aria-current={unit.id === selectedId}
+                    onClick={() => setSelectedId(unit.id)}
+                  >
+                    <span className="unit-list__name">{unit.name}</span>
+                    <span className="unit-list__meta">
+                      {unit.state !== 'active' ? (
                         <Badge tone={stateTone(unit.state)}>{stateLabel(unit.state)}</Badge>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                      ) : null}
+                      <span>{unit.hostCount} 台</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
 
-          {selectedUnit ? (
-            <div className="unit-editor">
-              <label className="filter-field unit-editor__name">
-                <span className="field__label">
-                  名称
-                  {selectedUnit.state === 'retired' ? (
-                    <span className="muted">（已退役）</span>
+            {selectedUnit ? (
+              <div className="unit-editor unit-editor--stack">
+                <label className="filter-field">
+                  <span className="field__label">
+                    名称
+                    {selectedUnit.state !== 'active' ? (
+                      <span className="muted">（已退役）</span>
+                    ) : null}
+                  </span>
+                  <input
+                    value={editingName}
+                    onChange={(event) => setEditingName(event.target.value)}
+                    disabled={selectedUnit.state !== 'active'}
+                  />
+                </label>
+                <div className="row-actions">
+                  <button
+                    type="button"
+                    className="button button--primary button--sm"
+                    onClick={onRename}
+                    disabled={
+                      pending === 'rename' ||
+                      selectedUnit.state !== 'active' ||
+                      editingName.trim() === selectedUnit.name
+                    }
+                  >
+                    {pending === 'rename' ? '保存中…' : '保存名称'}
+                  </button>
+                  {selectedUnit.state === 'active' ? (
+                    <button
+                      type="button"
+                      className="button button--danger button--sm"
+                      onClick={onRetire}
+                      disabled={pending === 'retire'}
+                    >
+                      {pending === 'retire' ? '退役中…' : '退役'}
+                    </button>
                   ) : null}
-                </span>
-                <input
-                  value={editingName}
-                  onChange={(event) => setEditingName(event.target.value)}
-                  disabled={selectedUnit.state !== 'active'}
-                />
-              </label>
-              <button
-                type="button"
-                className="button button--primary"
-                onClick={onRename}
-                disabled={
-                  pending === 'rename' ||
-                  selectedUnit.state !== 'active' ||
-                  editingName.trim() === selectedUnit.name
-                }
-              >
-                {pending === 'rename' ? '保存中…' : '保存名称'}
-              </button>
-              {selectedUnit.state === 'active' ? (
+                </div>
+              </div>
+            ) : null}
+          </Card>
+
+          <Card
+            title={
+              selectedUnit ? (
+                <>
+                  {selectedUnit.name} · 成员（{unitMembers.length}）
+                  {selectedUnit.state !== 'active' ? (
+                    <>
+                      {' '}
+                      <Badge tone={stateTone(selectedUnit.state)}>
+                        {stateLabel(selectedUnit.state)}
+                      </Badge>
+                    </>
+                  ) : null}
+                </>
+              ) : (
+                '成员'
+              )
+            }
+            subtitle={
+              selectedUnit
+                ? `来源 ${originLabel(selectedUnit.origin)} · 更新于 ${formatRelativeTime(selectedUnit.updatedAt)}`
+                : '先在左侧选一个业务单元。'
+            }
+            aside={
+              selectedUnit && selectedUnit.state === 'active' ? (
                 <button
                   type="button"
-                  className="button button--danger"
-                  onClick={onRetire}
-                  disabled={pending === 'retire'}
+                  className="button button--primary button--sm"
+                  onClick={openAdd}
+                  disabled={pending === 'add-members'}
                 >
-                  {pending === 'retire' ? '退役中…' : '退役'}
+                  添加主机
                 </button>
-              ) : null}
-            </div>
-          ) : null}
-        </Card>
-      </Block>
-
-      <Block wide>
-        <Card
-          title="主机归属"
-          subtitle={
-            <>
-              共 {hosts?.length ?? 0} 台 · 未归属 {unassignedCount} 台 · 勾选后在表格上方归入；
-              已归属的行点单元名可以改归。
-            </>
-          }
-        >
-          <div className="filter-bar filter-bar--unit-hosts">
-            <label className="filter-field">
-              <span className="field__label">搜索主机</span>
-              <input
-                value={hostQuery}
-                onChange={(event) => setHostQuery(event.target.value)}
-                placeholder="主机名 / machine_id / 业务单元"
-                autoComplete="off"
-                spellCheck={false}
+              ) : undefined
+            }
+          >
+            {!selectedUnit ? (
+              <Empty title="还没有选中业务单元" hint="在左侧点一个；没有的话先新建。" />
+            ) : unitMembers.length === 0 ? (
+              <Empty
+                title="这个单元还没有主机"
+                hint="点右上角「添加主机」，从还没有归属的主机里挑。"
               />
-            </label>
-            <label className="filter-field">
-              <span className="field__label">筛选</span>
-              <select
-                value={onlyUnassigned ? 'unassigned' : 'all'}
-                onChange={(event) => setOnlyUnassigned(event.target.value === 'unassigned')}
-              >
-                <option value="unassigned">只看未归属（{unassignedCount}）</option>
-                <option value="all">全部主机（{hosts?.length ?? 0}）</option>
-              </select>
-            </label>
-            <div className="filter-field">
-              <span className="field__label">批量选择</span>
-              <button
-                type="button"
-                className="button button--ghost button--sm"
-                onClick={toggleAllFiltered}
-                disabled={filteredHosts.length === 0}
-              >
-                {allFilteredSelected ? '取消全选' : '全选当前结果'}
-              </button>
-            </div>
-          </div>
-
-          {selectedHosts.size > 0 ? (
-            <div className="bulk-bar">
-              <span className="bulk-bar__count">已选 {selectedHosts.size} 台</span>
-              <button
-                type="button"
-                className="button button--primary button--sm"
-                onClick={onAssignSelected}
-                disabled={pending === 'assign'}
-              >
-                归入业务单元…
-              </button>
-              {selectedMemberships.length > 0 ? (
-                <button
-                  type="button"
-                  className="button button--ghost button--sm"
-                  onClick={onUnassignSelected}
-                  disabled={pending === 'unassign-selected'}
-                >
-                  移出业务单元
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="link-button bulk-bar__clear"
-                onClick={() => setSelectedHosts(new Set())}
-              >
-                取消选择
-              </button>
-            </div>
-          ) : null}
-
-          {hosts === null ? (
-            <Empty title="正在加载主机…" />
-          ) : filteredHosts.length === 0 ? (
-            <Empty
-              title={hostQuery || onlyUnassigned ? '没有符合条件的主机' : '还没有主机'}
-              hint={onlyUnassigned ? '所有主机都已经有业务单元。' : undefined}
-            />
-          ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>
-                      <input
-                        type="checkbox"
-                        checked={allFilteredSelected}
-                        onChange={toggleAllFiltered}
-                        aria-label="全选当前筛选结果"
-                      />
-                    </th>
-                    <th>主机</th>
-                    <th>machine_id</th>
-                    <th>业务单元</th>
-                    <th>操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredHosts.map((host) => {
-                    const membership = hostMembership.get(host.id)
-                    const currentUnit = membership
-                      ? unitById.get(membership.businessUnitId)
-                      : undefined
-                    return (
-                      <tr key={host.id}>
-                        <td>
-                          <input
-                            type="checkbox"
-                            checked={selectedHosts.has(host.id)}
-                            onChange={() => toggleHost(host.id)}
-                            aria-label={`选择 ${host.hostName}`}
-                          />
-                        </td>
-                        <td>{host.hostName}</td>
-                        <td className={host.machineId ? 'mono' : 'muted'}>
-                          {host.machineId ?? '—'}
+            ) : (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>主机</th>
+                      <th>machine_id</th>
+                      <th>来源</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {unitMembers.map(({ membership, host }) => (
+                      <tr key={membership.id}>
+                        <td>{host?.hostName ?? membership.targetName ?? membership.targetId}</td>
+                        <td className={host?.machineId ? 'mono' : 'muted'}>
+                          {host?.machineId ?? '—'}
                         </td>
                         <td>
-                          {currentUnit ? (
-                            <button
-                              type="button"
-                              className="unit-chip"
-                              title="点击改归到其他业务单元"
-                              onClick={() =>
-                                openAssign(
-                                  [host.id],
-                                  `把「${host.hostName}」改归到业务单元`,
-                                  membership?.businessUnitId ?? '',
-                                )
-                              }
-                            >
-                              {currentUnit.name}
-                              {membership && membership.source !== 'manual'
-                                ? ` · ${sourceLabel(membership.source)}`
-                                : ''}
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="link-button"
-                              onClick={() =>
-                                openAssign([host.id], `把「${host.hostName}」归入业务单元`)
-                              }
-                            >
-                              归入…
-                            </button>
-                          )}
+                          <Badge tone={sourceTone(membership.source)}>
+                            {sourceLabel(membership.source)}
+                          </Badge>
                         </td>
                         <td>
-                          {membership ? (
-                            <button
-                              type="button"
-                              className="link-button"
-                              onClick={() => onUnassign(membership.id)}
-                              disabled={pending === `unassign-${membership.id}`}
-                            >
-                              {pending === `unassign-${membership.id}` ? '移出中…' : '移出'}
-                            </button>
-                          ) : (
-                            <span className="muted">—</span>
-                          )}
+                          <button
+                            type="button"
+                            className="link-button"
+                            onClick={() => onUnassign(membership.id)}
+                            disabled={pending === `unassign-${membership.id}`}
+                          >
+                            {pending === `unassign-${membership.id}` ? '移出中…' : '移出'}
+                          </button>
                         </td>
                       </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {(hosts?.length ?? 0) >= 500 || (memberships?.length ?? 0) >= 500 ? (
-            <p className="field__hint">
-              当前页面一次最多加载 500 台主机 / 500 条归属；超过后请先用搜索缩小范围，后续再做服务端过滤。
-            </p>
-          ) : null}
-        </Card>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </div>
       </Block>
 
-      {assigning ? (
+      {addOpen && selectedUnit ? (
         <div
           className="modal-backdrop"
           role="presentation"
-          onClick={() => setAssigning(null)}
+          onClick={closeAdd}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') setAssigning(null)
+            if (event.key === 'Escape') closeAdd()
           }}
         >
           <div
             className="modal"
             role="dialog"
             aria-modal="true"
-            aria-label={assigning.title}
+            aria-label={`添加主机到「${selectedUnit.name}」`}
             onClick={(event) => event.stopPropagation()}
           >
             <header className="modal__header">
-              <h2 className="modal__title">{assigning.title}</h2>
-              <p className="modal__hint">只会列出生效的业务单元。</p>
+              <h2 className="modal__title">添加主机到「{selectedUnit.name}」</h2>
+              <p className="modal__hint">
+                只列出还没有归属的主机（未归属 {unassignedCount} 台）。
+              </p>
             </header>
-            {activeUnits.length === 0 ? (
-              <Empty title="还没有生效的业务单元" hint="先在页面上新建一个。" />
+            <input
+              value={addQuery}
+              onChange={(event) => setAddQuery(event.target.value)}
+              placeholder="搜索主机名 / machine_id"
+              autoComplete="off"
+              spellCheck={false}
+              autoFocus
+            />
+            {candidates.length === 0 ? (
+              <Empty title="没有可添加的主机" hint="所有主机都已经有业务单元。" />
             ) : (
               <div className="modal__list">
-                {activeUnits.map((unit) => (
-                  <button
-                    key={unit.id}
-                    type="button"
-                    aria-pressed={unit.id === assignChoice}
-                    className={
-                      unit.id === assignChoice ? 'modal__option modal__option--active' : 'modal__option'
-                    }
-                    onClick={() => setAssignChoice(unit.id)}
-                  >
-                    <span className="modal__option-label">{unit.name}</span>
-                    <span className="muted">{unit.hostCount} 台</span>
-                  </button>
+                <label className="modal__check">
+                  <input
+                    type="checkbox"
+                    checked={allCandidatesSelected}
+                    onChange={toggleAllCandidates}
+                    aria-label="全选当前结果"
+                  />
+                  <span>全选当前结果（{candidates.length}）</span>
+                </label>
+                {candidates.map((host) => (
+                  <label key={host.id} className="modal__check">
+                    <input
+                      type="checkbox"
+                      checked={addSelected.has(host.id)}
+                      onChange={() => toggleAddHost(host.id)}
+                    />
+                    <span className="modal__option-label">{host.hostName}</span>
+                    <span className="modal__check-meta mono">{host.machineId ?? '—'}</span>
+                  </label>
                 ))}
               </div>
             )}
             <footer className="modal__footer">
-              <button
-                type="button"
-                className="button button--ghost"
-                onClick={() => setAssigning(null)}
-              >
+              <span className="modal__count">已选 {addSelected.size} 台</span>
+              <button type="button" className="button button--ghost" onClick={closeAdd}>
                 取消
               </button>
               <button
                 type="button"
                 className="button button--primary"
-                onClick={confirmAssign}
-                disabled={!assignChoice || pending === 'assign'}
+                onClick={onAddMembers}
+                disabled={addSelected.size === 0 || pending === 'add-members'}
               >
-                {pending === 'assign' ? '归入中…' : '确定归入'}
+                {pending === 'add-members' ? '添加中…' : '添加'}
               </button>
             </footer>
           </div>
