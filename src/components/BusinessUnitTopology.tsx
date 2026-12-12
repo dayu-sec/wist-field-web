@@ -10,8 +10,11 @@ import { layoutTopology, TOPOLOGY_LANES } from '../businessUnitView'
  */
 export function BusinessUnitTopologyDiagram({
   topology,
+  fullHeight = false,
 }: {
   topology: BusinessUnitTopologyData
+  /** 独立页里让画布吃掉剩余高度；卡片里保持固定上限。 */
+  fullHeight?: boolean
 }) {
   const layout = useMemo(
     () => layoutTopology(topology.nodes, topology.edges),
@@ -20,7 +23,7 @@ export function BusinessUnitTopologyDiagram({
   const counts = [topology.metadata.domainCount, topology.metadata.segmentCount, topology.metadata.hostCount, topology.metadata.serviceCount]
 
   return (
-    <div className="bu-topology">
+    <div className={fullHeight ? 'bu-topology bu-topology--page' : 'bu-topology'}>
       <div className="bu-topology__summary">
         {TOPOLOGY_LANES.map((lane, index) => (
           <span key={lane.kind} className="bu-topology__legend">

@@ -19,6 +19,7 @@ import { LiveFlowsPage } from './pages/LiveFlowsPage'
 import { HealthPage } from './pages/HealthPage'
 import { OverviewPage } from './pages/Overview'
 import { BusinessUnitPage } from './pages/BusinessUnitPage'
+import { BusinessUnitStructurePage } from './pages/BusinessUnitStructurePage'
 import { IngestPage } from './pages/IngestPage'
 import { MetricsPage } from './pages/MetricsPage'
 import { NetworkPage } from './pages/NetworkPage'
@@ -279,7 +280,19 @@ export default function App() {
         />
       ) : null}
 
-      {route.tab === 'business' ? <BusinessUnitPage /> : null}
+      {route.tab === 'business' && route.segments[0] === 'structure' ? (
+        <BusinessUnitStructurePage
+          unitId={route.query.get('unit')}
+          onBack={() => navigate('/business')}
+          onSelect={(id) => navigate(`/business/structure?unit=${encodeURIComponent(id)}`)}
+        />
+      ) : null}
+
+      {route.tab === 'business' && route.segments[0] !== 'structure' ? (
+        <BusinessUnitPage
+          onOpenStructure={(id) => navigate(`/business/structure?unit=${encodeURIComponent(id)}`)}
+        />
+      ) : null}
 
       {route.tab === 'topology' ? (
         <Suspense

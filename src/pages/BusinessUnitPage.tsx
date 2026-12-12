@@ -5,7 +5,6 @@ import {
   createBusinessUnit,
   getAtlasHosts,
   getBusinessMemberships,
-  getBusinessUnitTopology,
   getBusinessUnits,
   retireBusinessUnit,
   updateBusinessUnit,
@@ -13,7 +12,6 @@ import {
   type AtlasHostItem,
   type BusinessMembershipItem,
   type BusinessUnitItem,
-  type BusinessUnitTopology,
 } from '../api'
 import {
   filterHosts,
@@ -23,7 +21,6 @@ import {
   unassignedHosts,
 } from '../businessUnitView'
 import { formatRelativeTime } from '../format'
-import { BusinessUnitTopologyDiagram } from '../components/BusinessUnitTopology'
 import { Badge, Block, Card, Empty, ErrorBanner, PageShell, type BadgeTone } from '../components/ui'
 
 function errorText(err: unknown): string {
@@ -69,7 +66,7 @@ function stateLabel(state: string): string {
   return state === 'active' ? '生效' : '已退役'
 }
 
-type MemberScope = 'members' | 'unassigned' | 'structure'
+type MemberScope = 'members' | 'unassigned'
 
 /**
  * 业务单元（组视角）：左边是单元列表，右边是这个单元的成员。
@@ -78,7 +75,11 @@ type MemberScope = 'members' | 'unassigned' | 'structure'
  * - 成员：当前单元里的主机（可移出）；
  * - 未归属：还没有归属的主机，勾选后直接加入当前单元。
  */
-export function BusinessUnitPage() {
+export function BusinessUnitPage({
+  onOpenStructure,
+}: {
+  onOpenStructure?: (unitId: string) => void
+} = {}) {
   const [units, setUnits] = useState<BusinessUnitItem[] | null>(null)
   const [memberships, setMemberships] = useState<BusinessMembershipItem[] | null>(null)
   const [hosts, setHosts] = useState<AtlasHostItem[] | null>(null)
@@ -86,10 +87,6 @@ export function BusinessUnitPage() {
   const [scope, setScope] = useState<MemberScope>('members')
   const [hostQuery, setHostQuery] = useState('')
   const [pickSelected, setPickSelected] = useState<Set<string>>(() => new Set())
-  const [topology, setTopology] = useState<BusinessUnitTopology | null>(null)
-  const [topologyLoading, setTopologyLoading] = useState(false)
-  const [topologyError, setTopologyError] = useState<string | null>(null)
-  const [topologyVersion, setTopologyVersion] = useState(0)
   const [editingUnit, setEditingUnit] = useState(false)
   const [editingName, setEditingName] = useState('')
   const [newName, setNewName] = useState('')
@@ -139,34 +136,11 @@ export function BusinessUnitPage() {
     setPickSelected(new Set())
     setHostQuery('')
     setScope('members')
-    setTopology(null)
-    setTopologyError(null)
   }, [resetKey])
 
   useEffect(() => {
     setEditingName(selectedUnit?.name ?? '')
   }, [selectedUnit?.id, selectedUnit?.name])
-
-  // 结构图按需加载：只在切到「结构」时请求，切单元/点刷新会重新拉。
-  useEffect(() => {
-    if (scope !== 'structure' || !selectedUnit) return
-    let cancelled = false
-    setTopologyLoading(true)
-    setTopologyError(null)
-    getBusinessUnitTopology(selectedUnit.id)
-      .then((data) => {
-        if (!cancelled) setTopology(data)
-      })
-      .catch((err) => {
-        if (!cancelled) setTopologyError(errorText(err))
-      })
-      .finally(() => {
-        if (!cancelled) setTopologyLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [scope, selectedUnit, topologyVersion])
 
   const hostById = useMemo(
     () => new Map((hosts ?? []).map((host) => [host.id, host])),
@@ -324,10 +298,7 @@ export function BusinessUnitPage() {
           <button
             type="button"
             className="button button--ghost button--sm"
-            onClick={() => {
-              setTopologyVersion((current) => current + 1)
-              void load()
-            }}
+            onClick={() => void load()}
             disabled={loading}
           >
             {loading ? '刷新中…' : '刷新'}
@@ -447,30 +418,43 @@ export function BusinessUnitPage() {
                 : '先在左侧选一个业务单元。'
             }
             aside={
-              selectedUnit && canManage ? (
+              selectedUnit ? (
                 <div className="row-actions">
-                  <button
-                    type="button"
-                    className="button button--ghost button--sm"
-                    onClick={() => {
-                      if (editingUnit) {
-                        setEditingUnit(false)
-                        return
-                      }
-                      setEditingName(selectedUnit.name)
-                      setEditingUnit(true)
-                    }}
-                  >
-                    {editingUnit ? '取消' : '改名'}
-                  </button>
-                  <button
-                    type="button"
-                    className="button button--danger button--sm"
-                    onClick={onRetire}
-                    disabled={pending === 'retire'}
-                  >
-                    {pending === 'retire' ? '退役中…' : '退役'}
-                  </button>
+                  {onOpenStructure ? (
+                    <button
+                      type="button"
+                      className="button button--ghost button--sm"
+                      onClick={() => onOpenStructure(selectedUnit.id)}
+                    >
+                      结构视图
+                    </button>
+                  ) : null}
+                  {canManage ? (
+                    <>
+                      <button
+                        type="button"
+                        className="button button--ghost button--sm"
+                        onClick={() => {
+                          if (editingUnit) {
+                            setEditingUnit(false)
+                            return
+                          }
+                          setEditingName(selectedUnit.name)
+                          setEditingUnit(true)
+                        }}
+                      >
+                        {editingUnit ? '取消' : '改名'}
+                      </button>
+                      <button
+                        type="button"
+                        className="button button--danger button--sm"
+                        onClick={onRetire}
+                        disabled={pending === 'retire'}
+                      >
+                        {pending === 'retire' ? '退役中…' : '退役'}
+                      </button>
+                    </>
+                  ) : null}
                 </div>
               ) : undefined
             }
@@ -523,16 +507,6 @@ export function BusinessUnitPage() {
                       <span className="tabs__hint">{unassigned.length} 台</span>
                     </button>
                   ) : null}
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeScope === 'structure'}
-                    className={`tabs__item${activeScope === 'structure' ? ' tabs__item--active' : ''}`}
-                    onClick={() => setScope('structure')}
-                  >
-                    <span className="tabs__label">结构</span>
-                    <span className="tabs__hint">网络 / 主机 / 服务</span>
-                  </button>
                 </div>
 
                 {activeScope === 'members' ? (
@@ -592,19 +566,6 @@ export function BusinessUnitPage() {
                       </p>
                     ) : null}
                     </>
-                  )
-                ) : activeScope === 'structure' ? (
-                  topologyLoading ? (
-                    <Empty title="正在加载结构…" />
-                  ) : topologyError ? (
-                    <ErrorBanner>{topologyError}</ErrorBanner>
-                  ) : topology ? (
-                    <BusinessUnitTopologyDiagram topology={topology} />
-                  ) : (
-                    <Empty
-                      title="还没有结构数据"
-                      hint="这个单元还没有主机，或主机还没有网络 / 服务信息。"
-                    />
                   )
                 ) : (
                   <>

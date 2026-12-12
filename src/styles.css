@@ -3595,3 +3595,9 @@ a:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 独立结构页：画布吃满剩余高度，卡片里仍是固定上限。 */
+.bu-topology--page .bu-topology__scroll {
+  min-height: 360px;
+  max-height: calc(100vh - 340px);
+}
