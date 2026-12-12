@@ -13,6 +13,13 @@ import {
   type BusinessMembershipItem,
   type BusinessUnitItem,
 } from '../api'
+import {
+  filterHosts,
+  indexMembershipsByTarget,
+  membersOfUnit,
+  sortHostsByName,
+  unassignedHosts,
+} from '../businessUnitView'
 import { formatRelativeTime } from '../format'
 import { Badge, Block, Card, Empty, ErrorBanner, PageShell, type BadgeTone } from '../components/ui'
 
@@ -131,46 +138,35 @@ export function BusinessUnitPage() {
     [hosts],
   )
 
-  const hostMembership = useMemo(() => {
-    const map = new Map<string, BusinessMembershipItem>()
-    for (const membership of memberships ?? []) {
-      if (membership.targetKind === 'host') {
-        map.set(membership.targetId, membership)
-      }
-    }
-    return map
-  }, [memberships])
+  const hostMembership = useMemo(
+    () => indexMembershipsByTarget(memberships ?? []),
+    [memberships],
+  )
 
   // 当前单元的成员（主机）。
   const unitMembers = useMemo(() => {
-    if (!selectedId) return []
-    return (memberships ?? [])
-      .filter(
-        (membership) =>
-          membership.targetKind === 'host' && membership.businessUnitId === selectedId,
-      )
-      .map((membership) => ({ membership, host: hostById.get(membership.targetId) }))
-      .sort((left, right) =>
-        (left.host?.hostName ?? '').localeCompare(right.host?.hostName ?? '', 'zh-Hans-CN'),
-      )
+    const members = membersOfUnit<BusinessMembershipItem>(
+      memberships ?? [],
+      selectedId,
+    ).map((membership) => ({
+      membership,
+      host: hostById.get(membership.targetId),
+    }))
+    return members.sort((left, right) =>
+      (left.host?.hostName ?? '').localeCompare(right.host?.hostName ?? '', 'zh-Hans-CN'),
+    )
   }, [memberships, selectedId, hostById])
 
   // 还没有任何归属的主机。
-  const unassignedHosts = useMemo(
-    () =>
-      (hosts ?? [])
-        .filter((host) => !hostMembership.has(host.id))
-        .sort((left, right) => left.hostName.localeCompare(right.hostName, 'zh-Hans-CN')),
+  const unassigned = useMemo(
+    () => sortHostsByName(unassignedHosts(hosts ?? [], hostMembership)),
     [hosts, hostMembership],
   )
 
-  const filteredUnassigned = useMemo(() => {
-    const needle = hostQuery.trim().toLowerCase()
-    if (!needle) return unassignedHosts
-    return unassignedHosts.filter((host) =>
-      `${host.hostName} ${host.machineId ?? ''}`.toLowerCase().includes(needle),
-    )
-  }, [unassignedHosts, hostQuery])
+  const filteredUnassigned = useMemo(
+    () => filterHosts(unassigned, hostQuery),
+    [unassigned, hostQuery],
+  )
 
   const allFilteredPicked =
     filteredUnassigned.length > 0 &&
@@ -419,9 +415,12 @@ export function BusinessUnitPage() {
                     type="button"
                     className="button button--ghost button--sm"
                     onClick={() => {
-                      setEditingUnit(false)
-                      setEditingUnit((current) => !current)
+                      if (editingUnit) {
+                        setEditingUnit(false)
+                        return
+                      }
                       setEditingName(selectedUnit.name)
+                      setEditingUnit(true)
                     }}
                   >
                     {editingUnit ? '取消' : '改名'}
@@ -472,7 +471,7 @@ export function BusinessUnitPage() {
                     onClick={() => setScope('members')}
                   >
                     <span className="tabs__label">成员</span>
-                    <span className="tabs__hint">{unitMembers.length} 台</span>
+                    <span className="tabs__hint">{selectedUnit.hostCount} 台</span>
                   </button>
                   {canManage ? (
                     <button
@@ -483,7 +482,7 @@ export function BusinessUnitPage() {
                       onClick={() => setScope('unassigned')}
                     >
                       <span className="tabs__label">未归属</span>
-                      <span className="tabs__hint">{unassignedHosts.length} 台</span>
+                      <span className="tabs__hint">{unassigned.length} 台</span>
                     </button>
                   ) : null}
                 </div>
@@ -499,6 +498,7 @@ export function BusinessUnitPage() {
                       }
                     />
                   ) : (
+                    <>
                     <div className="table-wrap">
                       <table className="table">
                         <thead>
@@ -538,6 +538,12 @@ export function BusinessUnitPage() {
                         </tbody>
                       </table>
                     </div>
+                    {unitMembers.length < selectedUnit.hostCount ? (
+                      <p className="field__hint">
+                        只加载到 {unitMembers.length} / {selectedUnit.hostCount} 台（分页上限）。
+                      </p>
+                    ) : null}
+                    </>
                   )
                 ) : (
                   <>
@@ -636,6 +642,13 @@ export function BusinessUnitPage() {
                 )}
               </>
             )}
+
+            {(hosts?.length ?? 0) >= 500 || (memberships?.length ?? 0) >= 500 ? (
+              <p className="field__hint">
+                页面一次最多加载 500 台主机 / 500 条归属；超出后「未归属」计数会偏小，
+                先用搜索缩小范围（服务端过滤待补）。
+              </p>
+            ) : null}
           </Card>
         </div>
       </Block>
