@@ -807,6 +807,126 @@ export async function getElasticIps(): Promise<ElasticIpItem[]> {
   return unwrapAtlas(body).elasticIps
 }
 
+// ---------------------------------------------------------------------------
+// 业务单元（归属维度）
+//
+// 与业务域（架构树）正交：业务单元回答「这笔资源算谁的账」。
+// 写请求经 BFF 显式路由，BFF 负责注入 X-Actor 与 tenant。
+// ---------------------------------------------------------------------------
+
+export interface BusinessUnitItem {
+  id: string
+  name: string
+  externalId: string | null
+  sourceSystem: string | null
+  origin: string
+  parentId: string | null
+  state: string
+  hostCount: number
+  serviceCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface BusinessMembershipItem {
+  id: string
+  businessUnitId: string
+  targetKind: string
+  targetId: string
+  targetName: string | null
+  source: string
+  confidence: string
+  primary: boolean
+  allocationWeight: number | null
+  rule: string | null
+  validFrom: string
+  validTo: string | null
+}
+
+export async function getBusinessUnits(): Promise<BusinessUnitItem[]> {
+  const body = await request<AtlasEnvelope<{ units: BusinessUnitItem[] }>>(
+    '/api/atlas/business-units?limit=500',
+  )
+  return unwrapAtlas(body).units
+}
+
+export async function getBusinessMemberships(): Promise<BusinessMembershipItem[]> {
+  const body = await request<AtlasEnvelope<{ memberships: BusinessMembershipItem[] }>>(
+    '/api/atlas/business-memberships?limit=500',
+  )
+  return unwrapAtlas(body).memberships
+}
+
+export async function getBusinessUnit(
+  id: string,
+): Promise<{ unit: BusinessUnitItem; memberships: BusinessMembershipItem[] }> {
+  const body = await request<
+    AtlasEnvelope<{ unit: BusinessUnitItem; memberships: BusinessMembershipItem[] }>
+  >(`/api/atlas/business-units/${encodeURIComponent(id)}`)
+  return unwrapAtlas(body)
+}
+
+export async function createBusinessUnit(input: {
+  name: string
+  externalId?: string | null
+  sourceSystem?: string | null
+  parentId?: string | null
+}): Promise<BusinessUnitItem> {
+  const body = await request<AtlasEnvelope<BusinessUnitItem>>('/api/atlas/business-units', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  return unwrapAtlas(body)
+}
+
+export async function updateBusinessUnit(
+  id: string,
+  input: { name?: string; parentId?: string | null },
+): Promise<BusinessUnitItem> {
+  const body = await request<AtlasEnvelope<BusinessUnitItem>>(
+    `/api/atlas/business-units/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  )
+  return unwrapAtlas(body)
+}
+
+export async function retireBusinessUnit(id: string): Promise<void> {
+  await request<AtlasEnvelope<unknown>>(
+    `/api/atlas/business-units/${encodeURIComponent(id)}/retire`,
+    { method: 'POST' },
+  )
+}
+
+export async function upsertBusinessMembership(input: {
+  businessUnitId: string
+  targetKind: string
+  targetId: string
+  primary?: boolean
+  allocationWeight?: number | null
+}): Promise<BusinessMembershipItem> {
+  const body = await request<AtlasEnvelope<BusinessMembershipItem>>(
+    '/api/atlas/business-memberships',
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  )
+  return unwrapAtlas(body)
+}
+
+export async function closeBusinessMembership(id: string): Promise<void> {
+  await request<AtlasEnvelope<unknown>>(
+    `/api/atlas/business-memberships/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  )
+}
+
 /**
  * 资产拓扑里的一台主机（只取「怎么区分云资产」和「最近一次观测」要用的字段）。
  *

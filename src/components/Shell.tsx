@@ -7,6 +7,7 @@ export type Tab =
   | 'overview'
   | 'evidence'
   | 'topology'
+  | 'business'
   | 'retirement'
   | 'network'
   | 'software'
@@ -35,6 +36,7 @@ const TAB_LABELS: Record<Tab, string> = {
   overview: '概览',
   evidence: '证据',
   topology: '资产拓扑',
+  business: '业务单元',
   retirement: '资产退役',
   network: '网络资产',
   software: '软件资产',
@@ -56,6 +58,7 @@ const NAV_MAIN: { tab: Tab; icon: ReactNode }[] = [
   { tab: 'overview', icon: <IconOverview /> },
   { tab: 'evidence', icon: <IconEvidence /> },
   { tab: 'topology', icon: <IconTopology /> },
+  { tab: 'business', icon: <IconBusiness /> },
   { tab: 'retirement', icon: <IconRetirement /> },
   { tab: 'network', icon: <IconNetwork /> },
   { tab: 'software', icon: <IconSoftware /> },
@@ -120,6 +123,18 @@ function IconTopology() {
       <circle cx="3" cy="12.4" r="1.8" fill="none" stroke="currentColor" strokeWidth="1.4" />
       <circle cx="13" cy="12.4" r="1.8" fill="none" stroke="currentColor" strokeWidth="1.4" />
       <path d="M7.2 4.2 3.6 10.9M8.8 4.2l3.6 6.7M4.8 12.4h6.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 业务单元：组织 / 归属，用一个分层方块表达。 */
+function IconBusiness() {
+  return (
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+      <rect x="1.6" y="2" width="5.2" height="4.2" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <rect x="9.2" y="2" width="5.2" height="4.2" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <rect x="5.4" y="9.8" width="5.2" height="4.2" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M4.2 6.2v2.2h7.6V6.2M8 8.4v1.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
   )
 }

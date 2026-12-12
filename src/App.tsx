@@ -18,6 +18,7 @@ import { FlowsPage } from './pages/FlowsPage'
 import { LiveFlowsPage } from './pages/LiveFlowsPage'
 import { HealthPage } from './pages/HealthPage'
 import { OverviewPage } from './pages/Overview'
+import { BusinessUnitPage } from './pages/BusinessUnitPage'
 import { IngestPage } from './pages/IngestPage'
 import { MetricsPage } from './pages/MetricsPage'
 import { NetworkPage } from './pages/NetworkPage'
@@ -33,6 +34,7 @@ const TABS: Tab[] = [
   'overview',
   'evidence',
   'topology',
+  'business',
   'retirement',
   'network',
   'software',
@@ -276,6 +278,8 @@ export default function App() {
           }}
         />
       ) : null}
+
+      {route.tab === 'business' ? <BusinessUnitPage /> : null}
 
       {route.tab === 'topology' ? (
         <Suspense
