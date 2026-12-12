@@ -87,7 +87,7 @@ export function BusinessUnitStructurePage({
   return (
     <PageShell
       title="业务单元结构"
-      summary="网域 → 网段 → 主机 → 服务。只取物理网络层；一个单元单次最多展开 200 台主机。"
+      summary="自下而上：网络（网段）→ 主机 → 服务。只取物理网络层；一个单元单次最多展开 200 台主机。"
       actions={
         <>
           <select
@@ -124,7 +124,7 @@ export function BusinessUnitStructurePage({
           title={selectedUnit?.name ?? '业务单元结构'}
           subtitle={
             metadata
-              ? `主机 ${metadata.hostCount} · 服务 ${metadata.serviceCount} · 网段 ${metadata.segmentCount} · 网域 ${metadata.domainCount}`
+              ? `服务 ${metadata.serviceCount} · 主机 ${metadata.hostCount} · 网段 ${metadata.segmentCount} · 网域 ${metadata.domainCount}`
               : selectedUnit
                 ? '正在加载结构…'
                 : '先在列表里建一个业务单元。'

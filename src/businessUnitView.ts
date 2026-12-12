@@ -107,17 +107,20 @@ export interface TopologyLayout {
   height: number
 }
 
+/**
+ * 层级是竖向的：自上而下 = 服务 → 主机 → 网络，对应「服务跑在主机上、主机接在网络里」。
+ * 网域（VPC）不单独占一层：它并进网段卡片的副标，避免四层把页面又拉宽一档。
+ */
 export const TOPOLOGY_LANES = [
-  { kind: 'network_domain', label: '网域' },
-  { kind: 'network_segment', label: '网段' },
-  { kind: 'host', label: '主机' },
   { kind: 'service', label: '服务' },
+  { kind: 'host', label: '主机' },
+  { kind: 'network_segment', label: '网络' },
 ] as const
 
 const CARD_WIDTH = 190
 const CARD_HEIGHT = 34
-const ROW_GAP = 8
-const LANE_GAP = 76
+const COLUMN_GAP = 10
+const LANE_GAP = 64
 
 function propertyText(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null
@@ -126,10 +129,12 @@ function propertyText(value: unknown): string | null {
 function topologySublabel(node: TopologyNodeLike): string | null {
   const properties = node.properties ?? {}
   switch (node.kind) {
-    case 'network_domain':
-      return propertyText(properties.cidr)
-    case 'network_segment':
-      return propertyText(properties.cidr) ?? propertyText(properties.domainName)
+    case 'network_segment': {
+      const cidr = propertyText(properties.cidr)
+      const domain = propertyText(properties.domainName)
+      if (domain && cidr) return `${domain} · ${cidr}`
+      return cidr ?? domain
+    }
     case 'host':
       return propertyText(properties.machineId)
     case 'service':
@@ -140,10 +145,11 @@ function topologySublabel(node: TopologyNodeLike): string | null {
 }
 
 /**
- * 把节点按泳道排好、把边算成 SVG path。
+ * 把节点按竖向层级排好、把边算成 SVG path。
  *
- * 未知类型不画（接口是闭集，但多一个类型不该把整张图打挂）；
- * 端点缺失的边直接丢掉，避免画出悬空线。
+ * - 第 0 层在最上面（服务），最后一层在最下面（网络）；
+ * - 同一层内节点横向铺开并整体居中，层与层之间留出画线的空间；
+ * - 未知类型（例如网域）不画；端点缺失的边直接丢掉，避免悬空线。
  */
 export function layoutTopology(
   nodes: TopologyNodeLike[],
@@ -162,18 +168,23 @@ export function layoutTopology(
     lane.sort((left, right) => left.label.localeCompare(right.label, 'zh-Hans-CN'))
   }
 
+  const laneWidths = lanes.map(
+    (lane) => Math.max(0, lane.length * (CARD_WIDTH + COLUMN_GAP) - COLUMN_GAP),
+  )
+  const width = Math.max(CARD_WIDTH, ...laneWidths)
+
   const positioned = new Map<string, TopologyLayoutNode>()
   const layoutNodes: TopologyLayoutNode[] = []
-  let maxRows = 0
   lanes.forEach((lane, index) => {
-    maxRows = Math.max(maxRows, lane.length)
-    lane.forEach((node, row) => {
+    const offset = Math.round((width - laneWidths[index]) / 2)
+    const y = index * (CARD_HEIGHT + LANE_GAP)
+    lane.forEach((node, column) => {
       const positionedNode: TopologyLayoutNode = {
         ...node,
         lane: index,
-        row,
-        x: index * (CARD_WIDTH + LANE_GAP),
-        y: row * (CARD_HEIGHT + ROW_GAP),
+        row: column,
+        x: offset + column * (CARD_WIDTH + COLUMN_GAP),
+        y,
         width: CARD_WIDTH,
         height: CARD_HEIGHT,
         sublabel: topologySublabel(node),
@@ -188,23 +199,24 @@ export function layoutTopology(
     const source = positioned.get(edge.source)
     const target = positioned.get(edge.target)
     if (!source || !target || source.lane === target.lane) continue
-    const forward = target.lane > source.lane
-    const startX = forward ? source.x + source.width : source.x
-    const endX = forward ? target.x : target.x + target.width
-    const startY = source.y + source.height / 2
-    const endY = target.y + target.height / 2
-    const bend = Math.max(28, Math.abs(endX - startX) / 2)
+    const downward = target.lane > source.lane
+    const startX = source.x + source.width / 2
+    const startY = downward ? source.y + source.height : source.y
+    const endX = target.x + target.width / 2
+    const endY = downward ? target.y : target.y + target.height
+    const direction = downward ? 1 : -1
+    const bend = Math.max(24, Math.abs(endY - startY) / 2)
     layoutEdges.push({
       id: edge.id,
       kind: edge.kind,
-      path: `M ${startX} ${startY} C ${startX + bend} ${startY}, ${endX - bend} ${endY}, ${endX} ${endY}`,
+      path: `M ${startX} ${startY} C ${startX} ${startY + direction * bend}, ${endX} ${endY - direction * bend}, ${endX} ${endY}`,
     })
   }
 
   return {
     nodes: layoutNodes,
     edges: layoutEdges,
-    width: TOPOLOGY_LANES.length * CARD_WIDTH + (TOPOLOGY_LANES.length - 1) * LANE_GAP,
-    height: maxRows === 0 ? 0 : maxRows * (CARD_HEIGHT + ROW_GAP) - ROW_GAP,
+    width,
+    height: TOPOLOGY_LANES.length * (CARD_HEIGHT + LANE_GAP) - LANE_GAP,
   }
 }

@@ -3,7 +3,7 @@ import type { BusinessUnitTopology as BusinessUnitTopologyData } from '../api'
 import { layoutTopology, TOPOLOGY_LANES } from '../businessUnitView'
 
 /**
- * 业务单元结构图：四列泳道（网域 → 网段 → 主机 → 服务）+ 连线。
+ * 业务单元结构图：自下而上三层（网络 → 主机 → 服务）+ 连线。
  *
  * 布局是纯计算（`layoutTopology`），这里只负责画：
  * 节点绝对定位、边用 SVG path，容器横向/纵向都能滚动。
@@ -20,7 +20,12 @@ export function BusinessUnitTopologyDiagram({
     () => layoutTopology(topology.nodes, topology.edges),
     [topology],
   )
-  const counts = [topology.metadata.domainCount, topology.metadata.segmentCount, topology.metadata.hostCount, topology.metadata.serviceCount]
+  // 自上而下：服务 → 主机 → 网络（网域并进网段副标，不单独占层）。
+  const counts = [
+    topology.metadata.serviceCount,
+    topology.metadata.hostCount,
+    topology.metadata.segmentCount,
+  ]
 
   return (
     <div className={fullHeight ? 'bu-topology bu-topology--page' : 'bu-topology'}>
