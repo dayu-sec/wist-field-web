@@ -172,6 +172,30 @@ export function candidateHosts<T extends HostLike>(
     .sort((left, right) => left.hostName.localeCompare(right.hostName, 'zh-Hans-CN'))
 }
 
+/** 生效集合按 hostId 归并；字面 IP / CIDR 没有 hostId，不进这张表。 */
+export function effectiveAddrsByHost(
+  entries: { hostId: string | null; addr: string }[],
+): Map<string, string[]> {
+  const map = new Map<string, string[]>()
+  for (const entry of entries) {
+    if (!entry.hostId) continue
+    const list = map.get(entry.hostId) ?? []
+    if (!list.includes(entry.addr)) list.push(entry.addr)
+    map.set(entry.hostId, list)
+  }
+  return map
+}
+
+/** 成员表「生效地址」列：主机成员显示解析地址，字面地址已在目标列，返回「—」。 */
+export function hostAddrText(
+  member: { targetKind: string; hostId: string | null },
+  byHost: Map<string, string[]>,
+): string {
+  if (member.targetKind !== 'host') return '—'
+  const addrs = member.hostId ? byHost.get(member.hostId) : undefined
+  return addrs && addrs.length > 0 ? addrs.join('、') : '—'
+}
+
 export interface EffectiveIpSummary {
   total: number
   private: number

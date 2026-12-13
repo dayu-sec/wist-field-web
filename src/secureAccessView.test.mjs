@@ -8,8 +8,10 @@ import {
   activeHostMemberIds,
   addressClassesLabel,
   candidateHosts,
+  effectiveAddrsByHost,
   effectiveIpSummary,
   filterSecureAccessUnits,
+  hostAddrText,
   memberStateLabel,
   memberStateTone,
   memberSourceLabel,
@@ -122,4 +124,24 @@ test('candidateHosts 按名称排好序且不改入参', () => {
     candidatePool.map((host) => host.id),
     original,
   )
+})
+
+test('effectiveAddrsByHost 按 hostId 归并、去重，并跳过字面地址', () => {
+  const map = effectiveAddrsByHost([
+    { hostId: 'h1', addr: '10.0.0.10' },
+    { hostId: 'h1', addr: '10.0.0.11' },
+    { hostId: 'h1', addr: '10.0.0.10' },
+    { hostId: 'h2', addr: '10.0.0.20' },
+    { hostId: null, addr: '203.0.113.7' },
+  ])
+  assert.deepEqual(map.get('h1'), ['10.0.0.10', '10.0.0.11'])
+  assert.deepEqual(map.get('h2'), ['10.0.0.20'])
+  assert.equal(map.size, 2)
+})
+
+test('hostAddrText：主机显示解析地址，无地址 / 字面成员返回「—」', () => {
+  const map = effectiveAddrsByHost([{ hostId: 'h1', addr: '10.0.0.10' }])
+  assert.equal(hostAddrText({ targetKind: 'host', hostId: 'h1' }, map), '10.0.0.10')
+  assert.equal(hostAddrText({ targetKind: 'host', hostId: 'h2' }, map), '—')
+  assert.equal(hostAddrText({ targetKind: 'ip', hostId: null }, map), '—')
 })

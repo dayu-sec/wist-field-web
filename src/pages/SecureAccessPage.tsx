@@ -25,9 +25,11 @@ import {
   addressClassLabel,
   addressClassesLabel,
   candidateHosts,
+  effectiveAddrsByHost,
   effectiveIpSummary,
   evalModeLabel,
   filterSecureAccessUnits,
+  hostAddrText,
   ipOriginLabel,
   memberSourceLabel,
   memberSourceTone,
@@ -118,6 +120,18 @@ export function SecureAccessPage() {
     setDetail(next)
   }, [])
 
+  const loadEffective = useCallback(async (id: string, mode?: 'pinned' | 'live') => {
+    setEffectiveLoading(true)
+    setError(null)
+    try {
+      setEffective(await getSecureAccessEffectiveIps(id, mode))
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setEffectiveLoading(false)
+    }
+  }, [])
+
   const reload = useCallback(
     async (preferred?: string | null) => {
       setLoading(true)
@@ -136,29 +150,23 @@ export function SecureAccessPage() {
             ? preferred
             : (nextUnits.find((unit) => unit.state === 'active')?.id ?? nextUnits[0]?.id ?? null)
         setSelectedId(id)
-        if (id) await loadDetail(id)
-        else setDetail(null)
-        setEffective(null)
+        if (id) {
+          await loadDetail(id)
+          // 预取生效集合：页签计数与成员「生效地址」列都靠它，
+          // 不用先点开「生效 IP」页也不会再误显示 0。
+          void loadEffective(id)
+        } else {
+          setDetail(null)
+          setEffective(null)
+        }
       } catch (err) {
         setError(errorText(err))
       } finally {
         setLoading(false)
       }
     },
-    [loadDetail],
+    [loadDetail, loadEffective],
   )
-
-  const loadEffective = useCallback(async (id: string, mode?: 'pinned' | 'live') => {
-    setEffectiveLoading(true)
-    setError(null)
-    try {
-      setEffective(await getSecureAccessEffectiveIps(id, mode))
-    } catch (err) {
-      setError(errorText(err))
-    } finally {
-      setEffectiveLoading(false)
-    }
-  }, [])
 
   useEffect(() => {
     void reload()
@@ -177,13 +185,6 @@ export function SecureAccessPage() {
     setImportPublic(false)
     setEffective(null)
   }, [selectedId])
-
-  useEffect(() => {
-    if (scope === 'effective' && selectedId) {
-      void loadEffective(selectedId)
-    }
-    // 只在切到「生效 IP」或换单元时拉一次；成员变动后由按钮显式刷新。
-  }, [scope, selectedId, loadEffective])
 
   // 落地视图与业务单元同构：一个单元只决定一次。空单元直接落在「未纳入」，
   // 免得用户先看到一个空表再去点标签；有成员时落「成员」。之后用户自己切不干预。
@@ -209,6 +210,12 @@ export function SecureAccessPage() {
   const activeScope: Scope = canManage ? scope : 'members'
   const members = detail?.unit.id === selectedId ? detail.members : []
   const visibleMembers = members.filter((member) => member.state === 'active' && !member.validTo)
+  // 生效集合里的地址按 hostId 归并，给成员表「生效地址」列用。
+  // pinned 单元这里是已确认快照；「预览实时」后变成当前解析结果。
+  const effectiveAddrs = useMemo(
+    () => effectiveAddrsByHost(effective?.entries ?? []),
+    [effective],
+  )
   const unassigned = useMemo(
     () => candidateHosts(hosts ?? [], members, selectedId ?? ''),
     [hosts, members, selectedId],
@@ -355,7 +362,7 @@ export function SecureAccessPage() {
   const onExcludeMember = (member: SecureAccessMemberItem) => {
     void run(`exclude-${member.id}`, async () => {
       await excludeSecureAccessMember(member.id)
-      setNotice('已剔除该成员；重新导入时不会再复活')
+      setNotice('已标记为「不再导入」；以后重新导入会跳过')
       return selectedUnit?.id ?? null
     })
   }
@@ -663,7 +670,7 @@ export function SecureAccessPage() {
                     onClick={() => setScope('effective')}
                   >
                     <span className="tabs__label">生效 IP</span>
-                    <span className="tabs__hint">{effective?.entries.length ?? 0} 个</span>
+                    <span className="tabs__hint">{effective ? `${effective.entries.length} 个` : '—'}</span>
                   </button>
                   {canManage ? (
                     <button
@@ -741,6 +748,7 @@ export function SecureAccessPage() {
                             <tr>
                               <th>目标</th>
                               <th>类型</th>
+                              <th>生效地址</th>
                               <th>地址类别</th>
                               <th>来源</th>
                               <th>操作</th>
@@ -757,6 +765,21 @@ export function SecureAccessPage() {
                                     : (member.addr ?? '—')}
                                 </td>
                                 <td>{targetKindLabel(member.targetKind)}</td>
+                                <td
+                                  className={
+                                    member.targetKind === 'host' &&
+                                    effectiveAddrs.has(member.hostId ?? '')
+                                      ? 'mono'
+                                      : 'muted'
+                                  }
+                                  title={
+                                    member.targetKind === 'host'
+                                      ? '来自当前生效集合（pinned 为已确认快照）'
+                                      : undefined
+                                  }
+                                >
+                                  {hostAddrText(member, effectiveAddrs)}
+                                </td>
                                 <td>
                                   {member.targetKind === 'host'
                                     ? addressClassesLabel(member.addressClasses)
@@ -776,6 +799,7 @@ export function SecureAccessPage() {
                                           className="link-button"
                                           onClick={() => onRemoveMember(member)}
                                           disabled={pending === `remove-${member.id}`}
+                                          title="收口本次授权；重新导入会再进来"
                                         >
                                           {pending === `remove-${member.id}` ? '移出中…' : '移出'}
                                         </button>
@@ -785,9 +809,11 @@ export function SecureAccessPage() {
                                             className="link-button"
                                             onClick={() => onExcludeMember(member)}
                                             disabled={pending === `exclude-${member.id}`}
-                                            title="保留行，抑制重新导入复活"
+                                            title="保留记录；以后重新导入也跳过"
                                           >
-                                            {pending === `exclude-${member.id}` ? '剔除中…' : '剔除'}
+                                            {pending === `exclude-${member.id}`
+                                              ? '标记中…'
+                                              : '不再导入'}
                                           </button>
                                         ) : null}
                                       </>
@@ -805,12 +831,12 @@ export function SecureAccessPage() {
 
                     {members.length > visibleMembers.length ? (
                       <p className="field__hint">
-                        另有 {members.length - visibleMembers.length} 条已剔除记录（重新导入会跳过）。
+                        另有 {members.length - visibleMembers.length} 条已标记「不再导入」的记录（重新导入会跳过）。
                       </p>
                     ) : null}
                     {canManage && visibleMembers.some((member) => member.source === 'imported') ? (
                       <p className="field__hint">
-                        导入成员：「移出」只收口本次授权，重新导入会再进来；「剔除」会抑制重新导入。
+                        导入成员：「移出」只收口本次授权，重新导入会再进来；「不再导入」会抑制重新导入。
                       </p>
                     ) : null}
                     {detail && detail.members.length < detail.unit.memberCount ? (
