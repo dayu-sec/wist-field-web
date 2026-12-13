@@ -21,11 +21,11 @@ function errorText(err: unknown): string {
  */
 export function BusinessUnitStructurePage({
   unitId,
-  onBack,
+  onMaintain,
   onSelect,
 }: {
   unitId: string | null
-  onBack: () => void
+  onMaintain: () => void
   onSelect: (unitId: string) => void
 }) {
   const [units, setUnits] = useState<BusinessUnitItem[] | null>(null)
@@ -107,8 +107,23 @@ export function BusinessUnitStructurePage({
             />
             只看业务服务
           </label>
-          <button type="button" className="button button--ghost button--sm" onClick={onBack}>
-            返回业务单元
+          <button type="button" className="button button--primary button--sm" onClick={onMaintain}>
+            <svg
+              viewBox="0 0 16 16"
+              width="14"
+              height="14"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+            >
+              <path d="M2 4h6.4M11.6 4H14M2 8h2.4M7.6 8H14M2 12h8.4M13.6 12H14" />
+              <circle cx="10" cy="4" r="1.6" />
+              <circle cx="6" cy="8" r="1.6" />
+              <circle cx="12" cy="12" r="1.6" />
+            </svg>
+            业务单元维护
           </button>
         </>
       }

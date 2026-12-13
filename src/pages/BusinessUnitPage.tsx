@@ -305,6 +305,13 @@ export function BusinessUnitPage({
           </button>
           <button
             type="button"
+            className="button button--ghost button--sm"
+            onClick={() => onOpenStructure?.(selectedUnit?.id ?? '')}
+          >
+            结构视图
+          </button>
+          <button
+            type="button"
             className="button button--primary button--sm"
             onClick={() => setShowCreate((current) => !current)}
           >

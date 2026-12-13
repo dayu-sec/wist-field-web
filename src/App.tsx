@@ -280,17 +280,24 @@ export default function App() {
         />
       ) : null}
 
-      {route.tab === 'business' && route.segments[0] === 'structure' ? (
-        <BusinessUnitStructurePage
-          unitId={route.query.get('unit')}
-          onBack={() => navigate('/business')}
-          onSelect={(id) => navigate(`/business/structure?unit=${encodeURIComponent(id)}`)}
+      {/* 业务单元：结构视图是默认首屏；维护（建单元 / 归主机）在 `/business/units`。 */}
+      {route.tab === 'business' && route.segments[0] === 'units' ? (
+        <BusinessUnitPage
+          onOpenStructure={(id) =>
+            navigate(
+              id
+                ? `/business/structure?unit=${encodeURIComponent(id)}`
+                : '/business',
+            )
+          }
         />
       ) : null}
 
-      {route.tab === 'business' && route.segments[0] !== 'structure' ? (
-        <BusinessUnitPage
-          onOpenStructure={(id) => navigate(`/business/structure?unit=${encodeURIComponent(id)}`)}
+      {route.tab === 'business' && route.segments[0] !== 'units' ? (
+        <BusinessUnitStructurePage
+          unitId={route.query.get('unit')}
+          onMaintain={() => navigate('/business/units')}
+          onSelect={(id) => navigate(`/business/structure?unit=${encodeURIComponent(id)}`)}
         />
       ) : null}
 
