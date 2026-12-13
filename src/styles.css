@@ -3701,3 +3701,515 @@ a:focus-visible {
   margin: 0;
   accent-color: var(--accent);
 }
+
+/* ============================================================================
+ * 安全访问：三级布局（系统单元 | 环境单元 | 主机与生效地址）
+ * ========================================================================== */
+
+/* 上二下一：系统单元 | 环境单元 并排，主机与生效地址整行铺满。 */
+.grid--levels {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  /* 两张上排卡片按各自内容收缩：环境只有 1～2 个时不该被系统列撑出一块空白。 */
+  align-items: start;
+}
+
+.grid--levels > :nth-child(3) {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 900px) {
+  .grid--levels {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .grid--levels > :nth-child(3) {
+    grid-column: auto;
+  }
+}
+
+.level-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 一行 = 可点的选择区 + 右侧小动作；动作只在悬停 / 选中时出现。 */
+.level-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.level-row--editing {
+  padding: 4px 2px;
+}
+
+.level-row__main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.level-row__main:hover {
+  background: var(--overlay-soft);
+}
+
+.level-row__main--active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.level-row__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.level-row__count {
+  flex: 0 0 auto;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.level-row__actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.level-row:hover .level-row__actions,
+.level-row:focus-within .level-row__actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .level-row__actions {
+    opacity: 1;
+  }
+}
+
+.link-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  text-decoration: none;
+}
+
+/* 环境单元用横向 chip：环境通常只有 1～2 个，竖排一列太浪费。 */
+.env-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.env-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.env-chip:hover {
+  background: var(--overlay-soft);
+}
+
+.env-chip--active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.env-chip__name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.env-chip__count {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+/* 列视图里的导航卡片：比普通卡片更紧凑，标题只留一行。 */
+.card--pane {
+  gap: 10px;
+  padding: 14px;
+}
+
+.card--pane .card__header {
+  align-items: center;
+}
+
+.card--pane .card__title {
+  font-size: 14px;
+}
+
+/* 选中行的「›」暗示右边还有一列（列视图惯例）。 */
+.level-row__chevron {
+  flex: 0 0 auto;
+  color: var(--text-3);
+  font-size: 15px;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.level-row__main--active .level-row__chevron {
+  opacity: 0.8;
+}
+
+/* 成员表：短列不换行；目标名可以折；生效地址截断成前两条 + 计数。 */
+.table .nowrap {
+  white-space: nowrap;
+}
+
+.cell-target {
+  max-width: 180px;
+  overflow-wrap: anywhere;
+}
+
+.cell-addrs {
+  max-width: 320px;
+}
+
+.addr-more {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--overlay-soft);
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+/* ============================================================================
+ * 业务单元结构图：四列泳道（网域 → 网段 → 主机 → 服务）+ SVG 连线
+ * ========================================================================== */
+
+.bu-topology {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bu-topology__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.bu-topology__legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bu-topology__count {
+  color: var(--text-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.bu-topology__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.bu-topology__dot--network_domain {
+  background: var(--info);
+}
+
+.bu-topology__dot--network_segment {
+  background: var(--accent);
+}
+
+.bu-topology__dot--host {
+  background: var(--ok);
+}
+
+.bu-topology__dot--service {
+  background: var(--warn);
+}
+
+.bu-topology__dot--system {
+  background: var(--text-4);
+}
+
+.bu-topology__scroll {
+  max-height: 560px;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--overlay-soft);
+}
+
+.bu-topology__canvas {
+  position: relative;
+}
+
+/* 服务分层带：左侧标签 + 细分隔线，告诉读者这一横排是接入还是数据。 */
+.bu-topology__band {
+  position: absolute;
+  left: 0;
+  width: 52px;
+  border-right: 1px dashed var(--border);
+  pointer-events: none;
+}
+
+.bu-topology__band-label {
+  display: inline-block;
+  padding: 2px 6px 0 0;
+  color: var(--text-3);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.bu-topology__edges {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.bu-topology__edge {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.2;
+  /* 默认就压一档：密集图里满饱和的线会糊成一片。 */
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
+
+/* 按起点扇出减重：连得越多越细越淡，中枢服务就不会抢满屏视觉。 */
+.bu-topology__edge--w1 {
+  stroke-width: 1.5;
+  opacity: 0.8;
+}
+
+.bu-topology__edge--w2 {
+  stroke-width: 1.2;
+  opacity: 0.62;
+}
+
+.bu-topology__edge--w3 {
+  stroke-width: 1.0;
+  opacity: 0.5;
+}
+
+.bu-topology__edge--w4 {
+  stroke-width: 0.9;
+  opacity: 0.42;
+}
+
+.bu-topology__edge--w5 {
+  stroke-width: 0.8;
+  opacity: 0.36;
+}
+
+/* 竖井总线：同方向竖段合并成的粗线，按段变粗。颜色沿用所属层对的边色；
+   平头连接（不用圆头，不然整根看起来像胶囊）。 */
+.bu-topology__edge.is-bus {
+  stroke-dasharray: none;
+  stroke-linecap: butt;
+  opacity: 0.55;
+}
+
+/* hover 聚焦：只留相关的边，其余降到背景（不是消失 —— 要留“全局还在”的上下文）。 */
+.bu-topology__edges.is-focused .bu-topology__edge {
+  opacity: 0.16;
+}
+
+.bu-topology__edges.is-focused .bu-topology__edge.is-active {
+  opacity: 1;
+}
+
+.bu-topology__edge--host_network_assoc {
+  stroke: var(--accent-border);
+}
+
+.bu-topology__edge--network_domain_assoc {
+  stroke: var(--border-strong);
+  stroke-dasharray: 4 4;
+}
+
+.bu-topology__edge--host_service_assoc {
+  stroke: var(--warn-border);
+}
+
+.bu-topology__node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.25;
+  transition: opacity 0.15s ease;
+}
+
+/* 聚焦时把无关节点一起压下去，但不至于整张图"空掉"。 */
+.bu-topology__node.is-dimmed {
+  opacity: 0.55;
+}
+
+.bu-topology__node--network_domain {
+  border-color: var(--info);
+  background: var(--info-soft);
+}
+
+.bu-topology__node--network_segment {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.bu-topology__node--host {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+}
+
+.bu-topology__node--service {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+
+/* 系统服务：留在图上，但降对比度，和业务服务区分开。 */
+.bu-topology__node--system {
+  border-color: var(--border-strong);
+  background: var(--overlay-soft);
+}
+
+.bu-topology__node--system .bu-topology__label {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.bu-topology__label {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bu-topology__sublabel {
+  overflow: hidden;
+  color: var(--text-4);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 独立结构页：画布吃满剩余高度，卡片里仍是固定上限。 */
+.bu-topology--page .bu-topology__scroll {
+  min-height: 360px;
+  max-height: calc(100vh - 340px);
+}
+
+/* 结构页头部的开关（只看业务服务）：跟按钮同高。 */
+.toggle-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.toggle-inline input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+
+/* 接口自检：令牌输入与按钮同高；失败时错误码行内显示，原始返回体可折叠。 */
+.self-check__token {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.self-check__token input {
+  flex: 1;
+  min-width: 0;
+}
+
+.self-check__body {
+  max-height: 220px;
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+/* 接口清单页签顶部：基地址 / token / 执行自检（文档 §5.6）。 */
+.api-check {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.api-check__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.api-check__rule {
+  margin: 4px 0 2px;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* 调用基地址只展示不修改：它是服务端快照，页面不制造第二份地址。 */
+.api-check__base {
+  display: block;
+  padding: 8px 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -54,6 +54,77 @@ export interface InterfaceState {
   checked_at_ms?: number
 }
 
+/**
+ * `GET /api/api-status`：管理面单快照（探活 + spec + 对外地址 + 身份要求）。
+ *
+ * 页面上只靠这一个接口就能渲染「接口状态」和「接口定义」，不再分别拉 spec；
+ * `openapi` 是 BFF 自己那张清单，`specs` 额外带上游 atlas（多一个上游时按页签分）。
+ */
+export interface ApiStatus {
+  enabled: boolean
+  listen_addr: string
+  base_url: string | null
+  credentials_enabled: boolean
+  auth_mode: 'cred' | 'ingress'
+  /** 主角色（单个）；完整列表在 `required_roles`。 */
+  required_role: string
+  required_roles?: string[]
+  checked_at_ms: number
+  version: string
+  stack_version: string | null
+  interfaces?: InterfaceState[]
+  sources?: Record<string, SourceState>
+  openapi?: OpenApiDocument | null
+  specs?: { evidence?: OpenApiDocument | null; atlas?: OpenApiDocument | null }
+}
+
+/** 一条自检结果：调哪几条写死在服务端，调用方只能给令牌。 */
+export interface SelfCheckResult {
+  id: string
+  label: string
+  method: string
+  path: string
+  expect: number
+  /** 连接失败时是 null（不是 0）。 */
+  http_status: number | null
+  /** `null` = 跳过（例如没有样机），与失败区分。 */
+  ok: boolean | null
+  latency_ms: number
+  detail: string
+  body?: unknown
+  /** 返回体超过 4 KB，只回了前一段（文档 §4.4）。 */
+  body_truncated?: boolean
+}
+
+export interface SelfCheckReport {
+  checked_at_ms: number
+  listen_addr: string
+  base_url: string | null
+  auth_mode: 'cred' | 'ingress'
+  required_role: string
+  required_roles?: string[]
+  results: SelfCheckResult[]
+}
+
+/** 管理面单快照：探活 + 两套 spec。 */
+export function getApiStatus(): Promise<ApiStatus> {
+  return request<ApiStatus>('/api/api-status')
+}
+
+/**
+ * 主动自检：用一把令牌在本机回环真调几条固定接口。
+ *
+ * `token` 只放在请求体里，不进 URL / storage；留空 = 用当前登录身份。
+ */
+export function runSelfCheck(token?: string): Promise<SelfCheckReport> {
+  const trimmed = token?.trim() ?? ''
+  return request<SelfCheckReport>('/api/api-self-check', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(trimmed ? { token: trimmed } : {}),
+  })
+}
+
 /** 与 `wist-evidence` 的索引行一致（见 evidence-service.md §5.1）。 */
 export interface EvidenceArtifact {
   artifact_id: string
@@ -983,12 +1054,15 @@ export interface SecureAccessUnitItem {
   id: string
   name: string
   purpose: string | null
-  externalId: string | null
+  /** 单元编码（业务键，人类可读），创建后不可改；导出 ZTNA 时的节点 id 后缀。 */
+  code: string | null
   sourceSystem: string | null
   /** `manual` / `imported`。 */
   origin: string
   /** 由业务单元导入时记录的种子；`manual` 单元为 null。 */
   sourceBusinessUnitId: string | null
+  /** 所属安全访问系统（导出的上一层分组）；未归系统为 null。 */
+  systemId: string | null
   /** `pinned`（导入时快照，默认）/ `tracking`（跟随，预留）。 */
   evalMode: string
   /** `active` / `retired`。 */
@@ -1059,9 +1133,10 @@ export async function getSecureAccessUnit(
 export async function createSecureAccessUnit(input: {
   name: string
   purpose?: string | null
-  externalId?: string | null
+  code?: string | null
   sourceSystem?: string | null
   evalMode?: string
+  systemId?: string | null
 }): Promise<SecureAccessUnitItem> {
   const body = await request<AtlasEnvelope<SecureAccessUnitItem>>(
     '/api/atlas/secure-access-units',
@@ -1076,7 +1151,7 @@ export async function createSecureAccessUnit(input: {
 
 export async function updateSecureAccessUnit(
   id: string,
-  input: { name?: string; purpose?: string | null; evalMode?: string },
+  input: { name?: string; purpose?: string | null; evalMode?: string; systemId?: string | null },
 ): Promise<SecureAccessUnitItem> {
   const body = await request<AtlasEnvelope<SecureAccessUnitItem>>(
     `/api/atlas/secure-access-units/${encodeURIComponent(id)}`,
@@ -1092,6 +1167,60 @@ export async function updateSecureAccessUnit(
 export async function retireSecureAccessUnit(id: string): Promise<void> {
   await request<AtlasEnvelope<unknown>>(
     `/api/atlas/secure-access-units/${encodeURIComponent(id)}/retire`,
+    { method: 'POST' },
+  )
+}
+
+/** 安全访问系统：环境（单元）的上一层分组，导 ZTNA 资产模型时用。 */
+export interface SecureAccessSystemItem {
+  id: string
+  name: string
+  /** `active` / `retired`。 */
+  state: string
+  unitCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export async function getSecureAccessSystems(): Promise<SecureAccessSystemItem[]> {
+  const body = await request<AtlasEnvelope<{ systems: SecureAccessSystemItem[] }>>(
+    '/api/atlas/secure-access-systems?limit=500',
+  )
+  return unwrapAtlas(body).systems
+}
+
+export async function createSecureAccessSystem(input: {
+  name: string
+}): Promise<SecureAccessSystemItem> {
+  const body = await request<AtlasEnvelope<SecureAccessSystemItem>>(
+    '/api/atlas/secure-access-systems',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  )
+  return unwrapAtlas(body)
+}
+
+export async function updateSecureAccessSystem(
+  id: string,
+  input: { name: string },
+): Promise<SecureAccessSystemItem> {
+  const body = await request<AtlasEnvelope<SecureAccessSystemItem>>(
+    `/api/atlas/secure-access-systems/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  )
+  return unwrapAtlas(body)
+}
+
+export async function retireSecureAccessSystem(id: string): Promise<void> {
+  await request<AtlasEnvelope<unknown>>(
+    `/api/atlas/secure-access-systems/${encodeURIComponent(id)}/retire`,
     { method: 'POST' },
   )
 }

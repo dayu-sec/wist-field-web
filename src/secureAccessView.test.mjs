@@ -15,16 +15,17 @@ import {
   memberStateLabel,
   memberStateTone,
   memberSourceLabel,
+  secureAccessSystemName,
   targetKindLabel,
 } from './secureAccessView.ts'
 
 const units = [
-  { name: '生产办公网', purpose: '数据库白名单', externalId: 'sau-prod' },
-  { name: '测试环境', purpose: null, externalId: null },
-  { name: '运维跳板', purpose: 'OPS', externalId: 'sau-ops' },
+  { name: '生产办公网', purpose: '数据库白名单', code: 'sau-prod' },
+  { name: '测试环境', purpose: null, code: null },
+  { name: '运维跳板', purpose: 'OPS', code: 'sau-ops' },
 ]
 
-test('filterSecureAccessUnits 匹配名称 / 用途 / external_id，忽略大小写与首尾空格', () => {
+test('filterSecureAccessUnits 匹配名称 / 用途 / code，忽略大小写与首尾空格', () => {
   assert.deepEqual(
     filterSecureAccessUnits(units, '  prod ').map((unit) => unit.name),
     ['生产办公网'],
@@ -144,4 +145,13 @@ test('hostAddrText：主机显示解析地址，无地址 / 字面成员返回�
   assert.equal(hostAddrText({ targetKind: 'host', hostId: 'h1' }, map), '10.0.0.10')
   assert.equal(hostAddrText({ targetKind: 'host', hostId: 'h2' }, map), '—')
   assert.equal(hostAddrText({ targetKind: 'ip', hostId: null }, map), '—')
+})
+
+test('secureAccessSystemName：按 id 找系统名，未归 / 找不到返回 null', () => {
+  const systems = [{ id: 's1', name: '订单系统' }]
+  assert.equal(secureAccessSystemName(systems, 's1'), '订单系统')
+  assert.equal(secureAccessSystemName(systems, null), null)
+  assert.equal(secureAccessSystemName(systems, ''), null)
+  assert.equal(secureAccessSystemName(systems, 'missing'), null)
+  assert.equal(secureAccessSystemName(null, 's1'), null)
 })

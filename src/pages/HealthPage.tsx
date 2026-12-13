@@ -1,14 +1,23 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ApiError,
+  getApiStatus,
   getAtlasOpenApi,
   getEvidenceOpenApi,
+  runSelfCheck,
+  type ApiStatus,
   type ConsoleHealth,
   type InterfaceState,
   type OpenApiDocument,
   type OpenApiOperation,
   type OpenApiSchema,
+  type SelfCheckReport,
 } from '../api'
+import {
+  selfCheckConclusion,
+  selfCheckErrorCode,
+  toneForResult,
+} from '../apiHealth'
 import { Badge, Block, Card, Empty, ErrorBanner, InfoBanner, PageShell, type BadgeTone } from '../components/ui'
 import { formatRelativeTime } from '../format'
 
@@ -281,6 +290,151 @@ function Uptime({ samples }: { samples: Sample[] }) {
   )
 }
 
+function SelfCheckTable({ report }: { report: SelfCheckReport }) {
+  const conclusion = selfCheckConclusion(report)
+  return (
+    <div className="stack">
+      {conclusion ? <InfoBanner tone="warn">{conclusion}</InfoBanner> : null}
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>检查</th>
+              <th>方法 / 路径</th>
+              <th>期望</th>
+              <th>实际</th>
+              <th>耗时</th>
+              <th>返回体</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.results.map((result) => (
+              <tr key={result.id}>
+                <td>
+                  <strong>{result.label}</strong>
+                  <div className="table__meta mono">{result.id}</div>
+                </td>
+                <td className="mono">
+                  {result.method} {result.path}
+                </td>
+                <td>{result.expect}</td>
+                <td>
+                  <Badge tone={toneForResult(result)}>
+                    {result.ok === null ? '跳过' : (result.http_status ?? '连接失败')}
+                  </Badge>
+                </td>
+                <td>{result.latency_ms} ms</td>
+                <td>
+                  {result.ok ? (
+                    <span className="table__meta">符合预期</span>
+                  ) : (
+                    <>
+                      <div className="table__error">
+                        {selfCheckErrorCode(result.body) ?? result.detail}
+                      </div>
+                      {result.body ? (
+                        <details>
+                          <summary className="table__meta">原始返回体</summary>
+                          <pre className="mono self-check__body">
+                            {JSON.stringify(result.body, null, 2)}
+                          </pre>
+                        </details>
+                      ) : null}
+                      {result.body_truncated ? (
+                        <div className="table__meta">（已截断，只显示前 4 KB）</div>
+                      ) : null}
+                    </>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * 「基地址 + token + 执行自检」区块（文档 §5.6）：探活页与每个接口定义页签共用一份。
+ * 基地址只读（来自服务端快照），token 只活在这个组件的 state 里。
+ */
+function ApiCheckPanel({
+  status,
+  token,
+  onToken,
+  showToken,
+  onToggleToken,
+  running,
+  report,
+  error,
+  onRun,
+}: {
+  status: ApiStatus | null
+  token: string
+  onToken: (value: string) => void
+  showToken: boolean
+  onToggleToken: () => void
+  running: boolean
+  report: SelfCheckReport | null
+  error: string | null
+  onRun: () => void
+}) {
+  const ingress = status?.auth_mode === 'ingress'
+  return (
+    <div className="api-check">
+      <div className="filter-bar">
+        <div className="filter-field">
+          <span className="field__label">调用基地址（服务端配置，页面不能改）</span>
+          <code className="mono api-check__base" title={status?.base_url ?? undefined}>
+            {status?.base_url ?? '（未配置对外地址，curl 用占位符）'}
+          </code>
+        </div>
+        {ingress ? (
+          <div className="filter-field">
+            <span className="field__label">API token</span>
+            <div className="table__meta">入口认证（ingress）：使用入口注入的操作员身份，无需输入令牌。</div>
+          </div>
+        ) : (
+          <div className="filter-field">
+            <span className="field__label">API token（留空 = 当前登录令牌；填入可验证另一把令牌）</span>
+            <div className="self-check__token">
+              <input
+                type={showToken ? 'text' : 'password'}
+                value={token}
+                onChange={(event) => onToken(event.target.value)}
+                placeholder="wcr_…（可留空）"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <button
+                type="button"
+                className="button button--ghost button--sm"
+                onClick={onToggleToken}
+              >
+                {showToken ? '隐藏' : '显示'}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="table__meta">
+        {status?.credentials_enabled
+          ? `令牌角色 ${status.required_role || '—'} · 凭据服务已启用`
+          : '入口认证（ingress）· 使用入口注入的操作员身份'}
+      </div>
+      <div className="api-check__actions">
+        <button type="button" className="button" onClick={onRun} disabled={running}>
+          {running ? '执行中…' : '执行自检'}
+        </button>
+        <span className="table__meta">由服务在本机回环真实调用（浏览器不直连业务 listener）。</span>
+      </div>
+      {error ? <ErrorBanner>{error}</ErrorBanner> : null}
+      {report ? <SelfCheckTable report={report} /> : null}
+    </div>
+  )
+}
+
 export function HealthPage({
   health,
   error,
@@ -306,6 +460,13 @@ export function HealthPage({
   const [atlasApi, setAtlasApi] = useState<OpenApiDocument | null>(null)
   const [atlasApiError, setAtlasApiError] = useState<string | null>(null)
   const [atlasApiLoading, setAtlasApiLoading] = useState(false)
+  // 管理面单快照：探活 + 对外地址 + 身份要求（文档 §4.2）。
+  const [apiStatus, setApiStatus] = useState<ApiStatus | null>(null)
+  const [selfToken, setSelfToken] = useState('')
+  const [showSelfToken, setShowSelfToken] = useState(false)
+  const [selfCheck, setSelfCheck] = useState<SelfCheckReport | null>(null)
+  const [selfCheckError, setSelfCheckError] = useState<string | null>(null)
+  const [selfRunning, setSelfRunning] = useState(false)
 
   // 证据读取接口的清单：BFF 自己输出（浏览器能调的就是这些 `/api/evidence*`）。
   // 失败不是故障：老版本 BFF 没有 `/api/evidence/openapi.json`，卡片降级成一句说明。
@@ -337,18 +498,65 @@ export function HealthPage({
     }
   }, [])
 
-  useEffect(() => {
-    void loadEvidenceApi()
-    void loadAtlasApi()
+  // 页面只打管理面（文档 §5.2）：`/api/api-status` 一次带回探活 + 两套 spec；
+  // 只有旧版 BFF 没这个端点时，才回退到分别拉 spec。spec 只取一次，轮询只刷探活。
+  const specsLoaded = useRef(false)
+  const loadApiStatus = useCallback(async () => {
+    try {
+      const status = await getApiStatus()
+      setApiStatus(status)
+      if (specsLoaded.current) return
+      specsLoaded.current = true
+      if (status.openapi) {
+        setEvidenceApi(status.openapi)
+        setEvidenceApiError(null)
+      } else {
+        void loadEvidenceApi()
+      }
+      const atlas = status.specs?.atlas ?? null
+      if (atlas) {
+        setAtlasApi(atlas)
+        setAtlasApiError(null)
+      } else {
+        void loadAtlasApi()
+      }
+    } catch {
+      // 旧版 BFF：保留 `/api/health` 的降级结果，不把“没端点”当故障。
+      setApiStatus(null)
+      if (specsLoaded.current) return
+      specsLoaded.current = true
+      void loadEvidenceApi()
+      void loadAtlasApi()
+    }
   }, [loadEvidenceApi, loadAtlasApi])
 
-  // 每次拿到新的检查结果就追加一条；`not_configured` 不算检查，不进历史。
   useEffect(() => {
-    if (!health?.interfaces) return
+    void loadApiStatus()
+  }, [loadApiStatus, lastSyncedAt])
+
+  const executeSelfCheck = useCallback(async () => {
+    setSelfRunning(true)
+    try {
+      const token = apiStatus?.auth_mode === 'ingress' ? undefined : selfToken
+      setSelfCheck(await runSelfCheck(token))
+      setSelfCheckError(null)
+    } catch (err) {
+      setSelfCheck(null)
+      setSelfCheckError(err instanceof ApiError ? `${err.message}（${err.code}）` : String(err))
+    } finally {
+      setSelfRunning(false)
+    }
+  }, [apiStatus?.auth_mode, selfToken])
+
+  // 每次拿到新的检查结果就追加一条；`not_configured` 不算检查，不进历史。
+  // 历史与表格必须同源：优先用管理面快照，旧版 BFF 才回退到 `/api/health`。
+  useEffect(() => {
+    const items = apiStatus?.interfaces ?? health?.interfaces ?? []
+    if (items.length === 0) return
     const at = Date.now()
     setHistory((previous) => {
       const next: Record<string, Sample[]> = { ...previous }
-      for (const item of health.interfaces ?? []) {
+      for (const item of items) {
         if (item.status === 'not_configured') continue
         const samples = next[item.id] ?? []
         next[item.id] = [
@@ -358,12 +566,13 @@ export function HealthPage({
       }
       return next
     })
-  }, [health])
+  }, [apiStatus, health])
 
-  const interfaces = health?.interfaces ?? []
+  const interfaces = apiStatus?.interfaces ?? health?.interfaces ?? []
   const checked = interfaces.filter((item) => item.status !== 'not_configured')
   const available = checked.filter((item) => item.status === 'ok').length
-  const overall: BadgeTone = !health ? 'gray' : available === checked.length ? 'green' : 'red'
+  const overall: BadgeTone =
+    checked.length === 0 ? 'gray' : available === checked.length ? 'green' : 'red'
 
   const evidenceOperations = operationsOf(evidenceApi)
   const atlasOperations = operationsOf(atlasApi)
@@ -385,6 +594,19 @@ export function HealthPage({
         : 'atlas 自己输出的读接口清单',
   }
   const activeLabel = SECTIONS.find((item) => item.id === active)?.label
+
+  // 三个视图共用同一个自检状态：换页签不会丢令牌 / 不会重跑。
+  const checkPanelProps = {
+    status: apiStatus,
+    token: selfToken,
+    onToken: setSelfToken,
+    showToken: showSelfToken,
+    onToggleToken: () => setShowSelfToken((value) => !value),
+    running: selfRunning,
+    report: selfCheck,
+    error: selfCheckError,
+    onRun: () => void executeSelfCheck(),
+  }
 
   return (
     <PageShell
@@ -421,6 +643,40 @@ export function HealthPage({
           <div className="stack" role="tabpanel" aria-label={activeLabel}>
             {active === 'probes' ? (
               <>
+                <div className="tiles">
+                  <div className="tile">
+                    <span className="tile__head">
+                      <span className="tile__label">探活项</span>
+                      <Badge tone={overall}>{checked.length > 0 ? `${available}/${checked.length}` : '—'}</Badge>
+                    </span>
+                    <span className="tile__detail">
+                      {checked.length > 0
+                        ? `${available} 条可用 · ${interfaces.length - checked.length} 条未接入`
+                        : '还没有探活结果'}
+                    </span>
+                  </div>
+                  <div className="tile">
+                    <span className="tile__head">
+                      <span className="tile__label">最近检查</span>
+                    </span>
+                    <span className="tile__detail">
+                      {lastSyncedAt
+                        ? new Date(lastSyncedAt).toLocaleTimeString('zh-CN', { hour12: false })
+                        : '—'}
+                    </span>
+                  </div>
+                  <div className="tile">
+                    <span className="tile__head">
+                      <span className="tile__label">身份模式</span>
+                      <Badge tone="blue">{apiStatus ? apiStatus.auth_mode : '—'}</Badge>
+                    </span>
+                    <span className="tile__detail">
+                      {apiStatus?.credentials_enabled
+                        ? `凭据服务已启用 · 角色 ${apiStatus.required_role || '—'}`
+                        : '入口认证（ingress）'}
+                    </span>
+                  </div>
+                </div>
                 <Card
                   subtitle={
                     lastSyncedAt
@@ -429,7 +685,7 @@ export function HealthPage({
                   }
                   aside={
                     <Badge tone={overall}>
-                      {health ? `${available}/${checked.length} 可用` : '未连上 BFF'}
+                      {checked.length > 0 ? `${available}/${checked.length} 可用` : '未连上 BFF'}
                     </Badge>
                   }
                 >
@@ -485,6 +741,27 @@ export function HealthPage({
                   )}
                 </Card>
 
+                <Card
+                  subtitle="用一把令牌在本机回环真实调用几条固定接口；令牌只在请求体里传一次，不进 URL / storage，也不回显。"
+                  aside={
+                    <Badge
+                      tone={
+                        selfCheck
+                          ? selfCheck.results.every((item) => item.ok)
+                            ? 'green'
+                            : 'red'
+                          : 'gray'
+                      }
+                    >
+                      {selfCheck
+                        ? `${selfCheck.results.filter((item) => item.ok).length}/${selfCheck.results.length} 符合预期`
+                        : '未执行'}
+                    </Badge>
+                  }
+                >
+                  <ApiCheckPanel {...checkPanelProps} />
+                </Card>
+
                 <InfoBanner tone="info">
                   「本次会话」的可用率只统计这个页面打开之后的检查（最多 30 次），刷新页面会重来 ——
                   这里是现场自查，不是长期趋势；历史趋势要等运行指标接了平台侧聚合。
@@ -515,6 +792,8 @@ export function HealthPage({
                   </>
                 }
               >
+                <ApiCheckPanel {...checkPanelProps} />
+                <hr className="api-check__rule" />
                 {evidenceOperations.length > 0 ? (
                   <div className="api-ops">
                     {evidenceOperations.map(({ path, method, operation }) => (
@@ -545,7 +824,7 @@ export function HealthPage({
               <Card
                 subtitle={
                   atlasApi
-                    ? `接口清单由 atlas 自己输出（OpenAPI ${atlasApi.openapi}，v${atlasApi.info.version}）：路径与字段跟着代码走，页面不维护第二份。atlas 侧要 Bearer 令牌，本页经 BFF 调用、令牌由 BFF 带上，不需要你输入。`
+                    ? `接口清单由 atlas 自己输出（OpenAPI ${atlasApi.openapi}，v${atlasApi.info.version}）：路径与字段跟着代码走，页面不维护第二份。atlas 侧要 Bearer 令牌，本页经 BFF 调用；下面的自检验证的是「你给的令牌能不能通过 BFF 鉴权」。`
                     : '读接口清单来自 atlas 自己输出的 /api/openapi.json；拿不到时先看「探活结果」里的「资产拓扑 API」。'
                 }
                 aside={
@@ -564,6 +843,8 @@ export function HealthPage({
                   </>
                 }
               >
+                <ApiCheckPanel {...checkPanelProps} />
+                <hr className="api-check__rule" />
                 {atlasOperations.length > 0 ? (
                   <div className="api-ops">
                     {atlasOperations.map(({ path, method, operation }) => (

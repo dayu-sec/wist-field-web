@@ -5,13 +5,22 @@
 export interface SecureAccessUnitLike {
   name: string
   purpose: string | null
-  externalId: string | null
+  code: string | null
   state: string
 }
 
 export type BadgeTone = 'green' | 'amber' | 'red' | 'gray' | 'blue'
 
-/** 按名称 / 用途 / external_id 过滤单元；大小写不敏感，忽略首尾空格。 */
+/** 单元所属系统的显示名；未归系统 / 系统不在列表里时返回 null。 */
+export function secureAccessSystemName(
+  systems: { id: string; name: string }[] | null | undefined,
+  systemId: string | null | undefined,
+): string | null {
+  if (!systemId) return null
+  return systems?.find((system) => system.id === systemId)?.name ?? null
+}
+
+/** 按名称 / 用途 / code 过滤单元；大小写不敏感，忽略首尾空格。 */
 export function filterSecureAccessUnits<T extends SecureAccessUnitLike>(
   units: T[],
   query: string,
@@ -19,7 +28,7 @@ export function filterSecureAccessUnits<T extends SecureAccessUnitLike>(
   const needle = query.trim().toLowerCase()
   if (!needle) return units
   return units.filter((unit) =>
-    [unit.name, unit.purpose ?? '', unit.externalId ?? ''].some((field) =>
+    [unit.name, unit.purpose ?? '', unit.code ?? ''].some((field) =>
       field.toLowerCase().includes(needle),
     ),
   )

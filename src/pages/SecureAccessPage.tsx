@@ -2,22 +2,27 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ApiError,
   closeSecureAccessMember,
+  createSecureAccessSystem,
   createSecureAccessUnit,
   excludeSecureAccessMember,
   getAtlasHosts,
   getBusinessUnits,
   getSecureAccessEffectiveIps,
+  getSecureAccessSystems,
   getSecureAccessUnit,
   getSecureAccessUnits,
   importSecureAccessFromBusinessUnit,
   pinSecureAccessUnit,
+  retireSecureAccessSystem,
   retireSecureAccessUnit,
+  updateSecureAccessSystem,
   updateSecureAccessUnit,
   upsertSecureAccessMember,
   type AtlasHostItem,
   type BusinessUnitItem,
   type SecureAccessEffectiveIps,
   type SecureAccessMemberItem,
+  type SecureAccessSystemItem,
   type SecureAccessUnitItem,
 } from '../api'
 import { filterHosts } from '../businessUnitView'
@@ -29,13 +34,13 @@ import {
   effectiveIpSummary,
   evalModeLabel,
   filterSecureAccessUnits,
-  hostAddrText,
   ipOriginLabel,
   memberSourceLabel,
   memberSourceTone,
   memberStateLabel,
   memberStateTone,
   originLabel,
+  secureAccessSystemName,
   targetKindLabel,
   unitStateLabel,
   unitStateTone,
@@ -51,13 +56,8 @@ function errorText(err: unknown): string {
 type Scope = 'members' | 'unassigned' | 'effective' | 'import'
 type ManualKind = 'ip' | 'cidr'
 
-const EVAL_MODES = [
-  { value: 'pinned', label: '快照（导入时的地址，默认）' },
-  { value: 'tracking', label: '跟随（预留，当前按快照处理）' },
-]
-
 /**
- * 安全访问单元（地址集合视角）。
+ * 环境单元（地址集合视角）：系统单元 → 环境单元 → 主机 三层里的中间层。
  *
  * 交互与业务单元一致：左边选单元，右边两个主视图 ——
  * - 成员：当前单元里的主机 / 手工地址（可移出）；
@@ -69,6 +69,7 @@ const EVAL_MODES = [
  */
 export function SecureAccessPage() {
   const [units, setUnits] = useState<SecureAccessUnitItem[] | null>(null)
+  const [systems, setSystems] = useState<SecureAccessSystemItem[] | null>(null)
   const [hosts, setHosts] = useState<AtlasHostItem[] | null>(null)
   const [businessUnits, setBusinessUnits] = useState<BusinessUnitItem[] | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -78,6 +79,10 @@ export function SecureAccessPage() {
   } | null>(null)
   const [scope, setScope] = useState<Scope>('members')
   const [unitQuery, setUnitQuery] = useState('')
+  /** 中间栏模式：列表 / 新建环境单元。 */
+  const [leftMode, setLeftMode] = useState<'list' | 'create'>('list')
+  /** 左栏选中的系统单元：`all` / `none`（未分组）/ systemId。 */
+  const [systemFilter, setSystemFilter] = useState<string>('all')
   const [hostQuery, setHostQuery] = useState('')
   const [pickSelected, setPickSelected] = useState<Set<string>>(() => new Set())
   const [loading, setLoading] = useState(false)
@@ -86,16 +91,24 @@ export function SecureAccessPage() {
   const [error, setError] = useState<string | null>(null)
 
   // 新建
-  const [showCreate, setShowCreate] = useState(false)
   const [newName, setNewName] = useState('')
-  const [newExternalId, setNewExternalId] = useState('')
+  const [newCode, setNewCode] = useState('')
   const [newPurpose, setNewPurpose] = useState('')
-  const [newEvalMode, setNewEvalMode] = useState('pinned')
+  const [newSystemId, setNewSystemId] = useState('')
+  // 默认只露「名称」；code / 用途 / 所属系统单元 收进「更多选项」。
+  const [showAdvanced, setShowAdvanced] = useState(false)
 
   // 编辑
   const [editing, setEditing] = useState(false)
   const [editName, setEditName] = useState('')
   const [editPurpose, setEditPurpose] = useState('')
+  const [editSystemId, setEditSystemId] = useState('')
+
+  // 系统单元管理（列表模式下内联新建）
+  const [showSystemCreate, setShowSystemCreate] = useState(false)
+  const [newSystemName, setNewSystemName] = useState('')
+  const [renamingSystemId, setRenamingSystemId] = useState<string | null>(null)
+  const [systemNameDraft, setSystemNameDraft] = useState('')
 
   // 从「未纳入」加入主机
   const [addPublic, setAddPublic] = useState(false)
@@ -138,12 +151,14 @@ export function SecureAccessPage() {
       setLoading(true)
       setError(null)
       try {
-        const [nextUnits, nextHosts, nextBusinessUnits] = await Promise.all([
+        const [nextUnits, nextSystems, nextHosts, nextBusinessUnits] = await Promise.all([
           getSecureAccessUnits(),
+          getSecureAccessSystems(),
           getAtlasHosts(),
           getBusinessUnits(),
         ])
         setUnits(nextUnits)
+        setSystems(nextSystems)
         setHosts(nextHosts)
         setBusinessUnits(nextBusinessUnits)
         const id =
@@ -187,6 +202,29 @@ export function SecureAccessPage() {
     setEffective(null)
   }, [selectedId])
 
+  // 点选另一个单元时把详情与生效集合拉过来（`reload` 只覆盖它自己选中的那个）。
+  useEffect(() => {
+    if (!selectedId) {
+      setDetail(null)
+      setEffective(null)
+      return
+    }
+    if (detail?.unit.id === selectedId) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const next = await getSecureAccessUnit(selectedId)
+        if (!cancelled) setDetail(next)
+      } catch (err) {
+        if (!cancelled) setError(errorText(err))
+      }
+    })()
+    void loadEffective(selectedId)
+    return () => {
+      cancelled = true
+    }
+  }, [selectedId, detail?.unit.id, loadEffective])
+
   // 落地视图与业务单元同构：一个单元只决定一次。空单元直接落在「未纳入」，
   // 免得用户先看到一个空表再去点标签；有成员时落「成员」。之后用户自己切不干预。
   useEffect(() => {
@@ -201,10 +239,43 @@ export function SecureAccessPage() {
     () => units?.find((unit) => unit.id === selectedId) ?? null,
     [units, selectedId],
   )
-  const filteredUnits = useMemo(
-    () => filterSecureAccessUnits(units ?? [], unitQuery),
-    [units, unitQuery],
+
+  const activeSystems = useMemo(
+    () => (systems ?? []).filter((system) => system.state === 'active'),
+    [systems],
   )
+
+  // 指向已退役系统的单元归到「未分组」，避免出现一个点不开的分组。
+  const activeSystemIds = useMemo(
+    () => new Set(activeSystems.map((system) => system.id)),
+    [activeSystems],
+  )
+  const ungroupedUnits = useMemo(
+    () => (units ?? []).filter((unit) => !unit.systemId || !activeSystemIds.has(unit.systemId)),
+    [units, activeSystemIds],
+  )
+  // 当前系统分组下的全部环境单元（不受搜索影响）：决定是否值得显示搜索框。
+  const unitsInFilter = useMemo(() => {
+    const all = units ?? []
+    if (systemFilter === 'all') return all
+    if (systemFilter === 'none') {
+      return all.filter((unit) => !unit.systemId || !activeSystemIds.has(unit.systemId))
+    }
+    return all.filter((unit) => unit.systemId === systemFilter)
+  }, [units, systemFilter, activeSystemIds])
+  const filteredUnits = useMemo(() => {
+    const searched = filterSecureAccessUnits(unitsInFilter, unitQuery)
+    return searched
+  }, [unitsInFilter, unitQuery])
+
+  // 切换系统单元 / 搜索时，当前选中的单元不在可见列表里就自动选第一个。
+  useEffect(() => {
+    if (!units) return
+    if (selectedId && filteredUnits.some((unit) => unit.id === selectedId)) return
+    const next = filteredUnits.find((unit) => unit.state === 'active') ?? filteredUnits[0] ?? null
+    setSelectedId(next?.id ?? null)
+  }, [filteredUnits, units, selectedId])
+
   const hostById = useMemo(() => new Map((hosts ?? []).map((host) => [host.id, host])), [hosts])
 
   const canManage = selectedUnit?.state === 'active'
@@ -249,7 +320,7 @@ export function SecureAccessPage() {
   const onCreate = () => {
     const name = newName.trim()
     if (!name) {
-      setError('单元名称不能为空')
+      setError('环境单元名称不能为空')
       return
     }
     // 同租户内名称唯一（trim + 大小写归一）；后端也会拦，这里先给个即时提示。
@@ -260,16 +331,18 @@ export function SecureAccessPage() {
     void run('create', async () => {
       const created = await createSecureAccessUnit({
         name,
-        externalId: newExternalId.trim() || null,
+        code: newCode.trim() || null,
         purpose: newPurpose.trim() || null,
-        evalMode: newEvalMode,
+        systemId: newSystemId || null,
       })
       setNewName('')
-      setNewExternalId('')
+      setNewCode('')
       setNewPurpose('')
-      setNewEvalMode('pinned')
-      setShowCreate(false)
-      setNotice(`已创建安全访问单元「${created.name}」`)
+      setNewSystemId('')
+      setShowAdvanced(false)
+      setSystemFilter(created.systemId ?? 'none')
+      setLeftMode('list')
+      setNotice(`已创建环境单元「${created.name}」`)
       return created.id
     })
   }
@@ -278,7 +351,7 @@ export function SecureAccessPage() {
     if (!selectedUnit) return
     const name = editName.trim()
     if (!name) {
-      setError('单元名称不能为空')
+      setError('环境单元名称不能为空')
       return
     }
     if (nameTaken(name, selectedUnit.id)) {
@@ -286,10 +359,59 @@ export function SecureAccessPage() {
       return
     }
     void run('edit', async () => {
-      await updateSecureAccessUnit(selectedUnit.id, { name, purpose: editPurpose.trim() })
+      await updateSecureAccessUnit(selectedUnit.id, {
+        name,
+        purpose: editPurpose.trim(),
+        systemId: editSystemId || null,
+      })
       setEditing(false)
       setNotice(`已更新「${name}」`)
       return selectedUnit.id
+    })
+  }
+
+  const onCreateSystem = () => {
+    const name = newSystemName.trim()
+    if (!name) {
+      setError('系统单元名称不能为空')
+      return
+    }
+    if (activeNameTaken(activeSystems, name)) {
+      setError('已存在同名系统单元，请换一个名称')
+      return
+    }
+    void run('system-create', async () => {
+      const created = await createSecureAccessSystem({ name })
+      setNewSystemName('')
+      setNotice(`已创建系统单元「${created.name}」`)
+    })
+  }
+
+  const onRenameSystem = (system: SecureAccessSystemItem) => {
+    const name = systemNameDraft.trim()
+    if (!name) {
+      setError('系统单元名称不能为空')
+      return
+    }
+    if (activeNameTaken(activeSystems, name, system.id)) {
+      setError('已存在同名系统单元，请换一个名称')
+      return
+    }
+    void run('system-rename', async () => {
+      await updateSecureAccessSystem(system.id, { name })
+      setRenamingSystemId(null)
+      setNotice(`已重命名系统单元「${name}」`)
+    })
+  }
+
+  const onRetireSystem = (system: SecureAccessSystemItem) => {
+    const ok = window.confirm(
+      `退役系统单元「${system.name}」？它下面还有生效的环境单元时会被拒绝，先把它们移到别的系统单元或改为「未分组」。`,
+    )
+    if (!ok) return
+    void run('system-retire', async () => {
+      await retireSecureAccessSystem(system.id)
+      setNotice(`已退役系统单元「${system.name}」`)
     })
   }
 
@@ -426,37 +548,185 @@ export function SecureAccessPage() {
   return (
     <PageShell
       title="安全访问"
-      summary="安全访问单元是一组命名的源地址：主机成员按解析时的当前地址计算，手工 IP / CIDR 原样纳入。生效集合为空表示拒绝全部；端口 / 协议 / 方向交给下游策略。"
+      summary="按「系统单元 → 环境单元 → 主机」组织：主机按当前地址解析，手工 IP / CIDR 原样纳入；空集合 = 拒绝全部。"
       actions={
-        <>
-          <button
-            type="button"
-            className="button button--ghost button--sm"
-            onClick={() => void reload(selectedId ?? undefined)}
-            disabled={loading}
-          >
-            {loading ? '刷新中…' : '刷新'}
-          </button>
-          <button
-            type="button"
-            className="button button--primary button--sm"
-            onClick={() => setShowCreate((current) => !current)}
-          >
-            {showCreate ? '取消新建' : '新建安全访问单元'}
-          </button>
-        </>
+        <button
+          type="button"
+          className="button button--ghost button--sm"
+          onClick={() => void reload(selectedId ?? undefined)}
+          disabled={loading}
+        >
+          {loading ? '刷新中…' : '刷新'}
+        </button>
       }
     >
       {error ? <ErrorBanner>{error}</ErrorBanner> : null}
       {notice ? <div className="banner banner--info">{notice}</div> : null}
 
       <Block wide>
-        <div className="grid grid--unit">
+        <div className="grid grid--levels">
           <Card
-            title={`安全访问单元（${units?.length ?? 0}）`}
-            subtitle="点一个单元，在右侧管理成员与生效地址。"
+            className="card--pane"
+            title={`系统单元（${activeSystems.length}）`}
+            aside={
+              <button
+                type="button"
+                className="button button--ghost button--sm"
+                onClick={() => setShowSystemCreate((current) => !current)}
+              >
+                {showSystemCreate ? '取消' : '新建'}
+              </button>
+            }
           >
-            {showCreate ? (
+            {showSystemCreate ? (
+              <div className="row-actions">
+                <input
+                  value={newSystemName}
+                  onChange={(event) => setNewSystemName(event.target.value)}
+                  placeholder="系统单元名称"
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  className="button button--primary button--sm"
+                  onClick={onCreateSystem}
+                  disabled={pending === 'system-create'}
+                >
+                  新建
+                </button>
+              </div>
+            ) : null}
+
+            <div className="level-list">
+              <button
+                type="button"
+                className={
+                  systemFilter === 'all'
+                    ? 'level-row__main level-row__main--active'
+                    : 'level-row__main'
+                }
+                onClick={() => setSystemFilter('all')}
+              >
+                <span className="level-row__name">全部</span>
+                <span className="level-row__count">{units?.length ?? 0}</span>
+                <span className="level-row__chevron" aria-hidden="true">
+                  ›
+                </span>
+              </button>
+              {activeSystems.map((system) =>
+                renamingSystemId === system.id ? (
+                  <div key={system.id} className="level-row level-row--editing">
+                    <input
+                      value={systemNameDraft}
+                      onChange={(event) => setSystemNameDraft(event.target.value)}
+                      autoFocus
+                    />
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="button button--primary button--sm"
+                        onClick={() => onRenameSystem(system)}
+                        disabled={pending === 'system-rename'}
+                      >
+                        保存
+                      </button>
+                      <button
+                        type="button"
+                        className="button button--ghost button--sm"
+                        onClick={() => setRenamingSystemId(null)}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div key={system.id} className="level-row">
+                    <button
+                      type="button"
+                      className={
+                        systemFilter === system.id
+                          ? 'level-row__main level-row__main--active'
+                          : 'level-row__main'
+                      }
+                      onClick={() => setSystemFilter(system.id)}
+                    >
+                      <span className="level-row__name">{system.name}</span>
+                      <span className="level-row__count">{system.unitCount}</span>
+                      <span className="level-row__chevron" aria-hidden="true">
+                        ›
+                      </span>
+                    </button>
+                    <div className="level-row__actions">
+                      <button
+                        type="button"
+                        className="link-button"
+                        onClick={() => {
+                          setRenamingSystemId(system.id)
+                          setSystemNameDraft(system.name)
+                        }}
+                      >
+                        改名
+                      </button>
+                      <button
+                        type="button"
+                        className="link-button"
+                        disabled={system.unitCount > 0}
+                        title={
+                          system.unitCount > 0
+                            ? '先把环境单元移到别的系统单元或改为未分组'
+                            : undefined
+                        }
+                        onClick={() => onRetireSystem(system)}
+                      >
+                        退役
+                      </button>
+                    </div>
+                  </div>
+                ),
+              )}
+              {ungroupedUnits.length > 0 ? (
+                <button
+                  type="button"
+                  className={
+                    systemFilter === 'none'
+                      ? 'level-row__main level-row__main--active'
+                      : 'level-row__main'
+                  }
+                  onClick={() => setSystemFilter('none')}
+                >
+                  <span className="level-row__name">未分组</span>
+                  <span className="level-row__count">{ungroupedUnits.length}</span>
+                  <span className="level-row__chevron" aria-hidden="true">
+                    ›
+                  </span>
+                </button>
+              ) : null}
+            </div>
+          </Card>
+
+          <Card
+            className="card--pane"
+            title={`环境单元（${filteredUnits.length}）`}
+            aside={
+              <button
+                type="button"
+                className="button button--primary button--sm"
+                onClick={() => {
+                  if (leftMode === 'create') {
+                    setLeftMode('list')
+                    return
+                  }
+                  setNewSystemId(
+                    systemFilter !== 'all' && systemFilter !== 'none' ? systemFilter : '',
+                  )
+                  setLeftMode('create')
+                }}
+              >
+                {leftMode === 'create' ? '取消' : '新建'}
+              </button>
+            }
+          >
+            {leftMode === 'create' ? (
               <div className="unit-create">
                 <label className="filter-field">
                   <span className="field__label">名称</span>
@@ -467,37 +737,42 @@ export function SecureAccessPage() {
                     autoFocus
                   />
                 </label>
-                <label className="filter-field">
-                  <span className="field__label">external_id（可选，创建后不可改）</span>
-                  <input
-                    value={newExternalId}
-                    onChange={(event) => setNewExternalId(event.target.value)}
-                    placeholder="例如：sau-prod-ops"
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                </label>
-                <label className="filter-field">
-                  <span className="field__label">用途（可选）</span>
-                  <input
-                    value={newPurpose}
-                    onChange={(event) => setNewPurpose(event.target.value)}
-                    placeholder="例如：允许访问生产数据库的源"
-                  />
-                </label>
-                <label className="filter-field">
-                  <span className="field__label">求值方式</span>
-                  <select
-                    value={newEvalMode}
-                    onChange={(event) => setNewEvalMode(event.target.value)}
-                  >
-                    {EVAL_MODES.map((mode) => (
-                      <option key={mode.value} value={mode.value}>
-                        {mode.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                {showAdvanced ? (
+                  <>
+                    <label className="filter-field">
+                      <span className="field__label">单元编码 code（创建后不可改，导出 ZTNA 时作为稳定节点 id）</span>
+                      <input
+                        value={newCode}
+                        onChange={(event) => setNewCode(event.target.value)}
+                        placeholder="例如：sau-prod-ops"
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                    </label>
+                    <label className="filter-field">
+                      <span className="field__label">用途（可选）</span>
+                      <input
+                        value={newPurpose}
+                        onChange={(event) => setNewPurpose(event.target.value)}
+                        placeholder="例如：允许访问生产数据库的源"
+                      />
+                    </label>
+                    <label className="filter-field">
+                      <span className="field__label">所属系统单元</span>
+                      <select
+                        value={newSystemId}
+                        onChange={(event) => setNewSystemId(event.target.value)}
+                      >
+                        <option value="">（未分组）</option>
+                        {activeSystems.map((system) => (
+                          <option key={system.id} value={system.id}>
+                            {system.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                ) : null}
                 <div className="row-actions">
                   <button
                     type="button"
@@ -510,56 +785,65 @@ export function SecureAccessPage() {
                   <button
                     type="button"
                     className="button button--ghost button--sm"
-                    onClick={() => setShowCreate(false)}
+                    onClick={() => setLeftMode('list')}
                   >
                     取消
                   </button>
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => setShowAdvanced((current) => !current)}
+                  >
+                    {showAdvanced ? '收起选项' : '更多选项'}
+                  </button>
                 </div>
               </div>
-            ) : null}
-
-            <label className="filter-field">
-              <span className="field__label">搜索</span>
-              <input
-                value={unitQuery}
-                onChange={(event) => setUnitQuery(event.target.value)}
-                placeholder="名称 / 用途 / external_id"
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </label>
-
-            {units === null ? (
-              <Empty title="正在加载…" />
-            ) : filteredUnits.length === 0 ? (
-              <Empty
-                title={unitQuery ? '没有符合条件的单元' : '还没有安全访问单元'}
-                hint={unitQuery ? undefined : '点右上角「新建安全访问单元」建第一个。'}
-              />
             ) : (
-              <div className="unit-list">
-                {filteredUnits.map((unit) => (
-                  <button
-                    key={unit.id}
-                    type="button"
-                    className={
-                      unit.id === selectedId
-                        ? 'unit-list__item unit-list__item--active'
-                        : 'unit-list__item'
-                    }
-                    aria-current={unit.id === selectedId}
-                    onClick={() => setSelectedId(unit.id)}
-                  >
-                    <span className="unit-list__name">{unit.name}</span>
-                    <span className="unit-list__meta">
-                      {unit.state !== 'active' ? (
-                        <Badge tone={unitStateTone(unit.state)}>{unitStateLabel(unit.state)}</Badge>
-                      ) : null}
-                      <span>{unit.memberCount} 项</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
+              <>
+                {unitsInFilter.length > 6 ? (
+                  <label className="filter-field">
+                    <span className="field__label">搜索</span>
+                    <input
+                      value={unitQuery}
+                      onChange={(event) => setUnitQuery(event.target.value)}
+                      placeholder="名称 / 用途 / code"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  </label>
+                ) : null}
+
+                {units === null ? (
+                  <Empty title="正在加载…" />
+                ) : filteredUnits.length === 0 ? (
+                  <Empty
+                    title={unitQuery ? '没有符合条件的环境单元' : '这个分组下还没有环境单元'}
+                    hint={unitQuery ? undefined : '点右上角「新建」建一个。'}
+                  />
+                ) : (
+                  <div className="env-chips">
+                    {filteredUnits.map((unit) => (
+                      <button
+                        key={unit.id}
+                        type="button"
+                        className={
+                          unit.id === selectedId ? 'env-chip env-chip--active' : 'env-chip'
+                        }
+                        aria-current={unit.id === selectedId}
+                        onClick={() => setSelectedId(unit.id)}
+                      >
+                        <span className="env-chip__name">{unit.name}</span>
+                        {unit.state !== 'active' ? (
+                          <Badge tone={unitStateTone(unit.state)}>
+                            {unitStateLabel(unit.state)}
+                          </Badge>
+                        ) : null}
+                        <span className="env-chip__count">{unit.memberCount}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </Card>
 
@@ -583,8 +867,15 @@ export function SecureAccessPage() {
             }
             subtitle={
               selectedUnit
-                ? `${originLabel(selectedUnit.origin)} · ${evalModeLabel(selectedUnit.evalMode)} · 更新于 ${formatRelativeTime(selectedUnit.updatedAt)}`
-                : '先在左侧选一个安全访问单元。'
+                ? [
+                    secureAccessSystemName(systems, selectedUnit.systemId)
+                      ? `系统单元：${secureAccessSystemName(systems, selectedUnit.systemId)}`
+                      : '系统单元：未分组',
+                    originLabel(selectedUnit.origin),
+                    evalModeLabel(selectedUnit.evalMode),
+                    `更新于 ${formatRelativeTime(selectedUnit.updatedAt)}`,
+                  ].join(' · ')
+                : '先在左侧选一个环境单元。'
             }
             aside={
               selectedUnit ? (
@@ -601,6 +892,7 @@ export function SecureAccessPage() {
                           }
                           setEditName(selectedUnit.name)
                           setEditPurpose(selectedUnit.purpose ?? '')
+                          setEditSystemId(selectedUnit.systemId ?? '')
                           setEditing(true)
                         }}
                       >
@@ -637,6 +929,20 @@ export function SecureAccessPage() {
                     onChange={(event) => setEditPurpose(event.target.value)}
                   />
                 </label>
+                <label className="filter-field unit-editor__name">
+                  <span className="field__label">所属系统单元</span>
+                  <select
+                    value={editSystemId}
+                    onChange={(event) => setEditSystemId(event.target.value)}
+                  >
+                    <option value="">（不归系统）</option>
+                    {activeSystems.map((system) => (
+                      <option key={system.id} value={system.id}>
+                        {system.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <button
                   type="button"
                   className="button button--primary button--sm"
@@ -649,10 +955,10 @@ export function SecureAccessPage() {
             ) : null}
 
             {!selectedUnit ? (
-              <Empty title="还没有选中安全访问单元" hint="在左侧点一个；没有的话先新建。" />
+              <Empty title="还没有选中环境单元" hint="在左侧点一个；没有的话先新建。" />
             ) : (
               <>
-                <div className="tabs tabs--inline" role="tablist" aria-label="安全访问单元视图">
+                <div className="tabs tabs--inline" role="tablist" aria-label="环境单元视图">
                   <button
                     type="button"
                     role="tab"
@@ -768,75 +1074,83 @@ export function SecureAccessPage() {
                             </tr>
                           </thead>
                           <tbody>
-                            {visibleMembers.map((member) => (
-                              <tr key={member.id}>
-                                <td>
-                                  {member.targetKind === 'host'
-                                    ? (hostById.get(member.hostId ?? '')?.hostName ??
-                                      member.hostId ??
-                                      '—')
-                                    : (member.addr ?? '—')}
-                                </td>
-                                <td>{targetKindLabel(member.targetKind)}</td>
-                                <td
-                                  className={
-                                    member.targetKind === 'host' &&
-                                    effectiveAddrs.has(member.hostId ?? '')
-                                      ? 'mono'
-                                      : 'muted'
-                                  }
-                                  title={
-                                    member.targetKind === 'host'
-                                      ? '来自当前生效集合（pinned 为已确认快照）'
-                                      : undefined
-                                  }
-                                >
-                                  {hostAddrText(member, effectiveAddrs)}
-                                </td>
-                                <td>
-                                  {member.targetKind === 'host'
-                                    ? addressClassesLabel(member.addressClasses)
-                                    : '—'}
-                                </td>
-                                <td>
-                                  <Badge tone={memberSourceTone(member.source)}>
-                                    {memberSourceLabel(member.source)}
-                                  </Badge>
-                                </td>
-                                <td>
-                                  <span className="row-actions">
-                                    {canManage ? (
+                            {visibleMembers.map((member) => {
+                              const addrs =
+                                member.targetKind === 'host'
+                                  ? (effectiveAddrs.get(member.hostId ?? '') ?? [])
+                                  : []
+                              const shown = addrs.slice(0, 2)
+                              const hidden = addrs.length - shown.length
+                              return (
+                                <tr key={member.id}>
+                                  <td className="cell-target">
+                                    {member.targetKind === 'host'
+                                      ? (hostById.get(member.hostId ?? '')?.hostName ??
+                                        member.hostId ??
+                                        '—')
+                                      : (member.addr ?? '—')}
+                                  </td>
+                                  <td className="nowrap">{targetKindLabel(member.targetKind)}</td>
+                                  <td
+                                    className="cell-addrs mono"
+                                    title={addrs.length > 0 ? addrs.join('\n') : undefined}
+                                  >
+                                    {member.targetKind !== 'host' || addrs.length === 0 ? (
+                                      <span className="muted">—</span>
+                                    ) : (
                                       <>
-                                        <button
-                                          type="button"
-                                          className="link-button"
-                                          onClick={() => onRemoveMember(member)}
-                                          disabled={pending === `remove-${member.id}`}
-                                          title="收口本次授权；重新导入会再进来"
-                                        >
-                                          {pending === `remove-${member.id}` ? '移出中…' : '移出'}
-                                        </button>
-                                        {member.source === 'imported' ? (
+                                        {shown.join(', ')}
+                                        {hidden > 0 ? (
+                                          <span className="addr-more">+{hidden}</span>
+                                        ) : null}
+                                      </>
+                                    )}
+                                  </td>
+                                  <td className="nowrap">
+                                    {member.targetKind === 'host'
+                                      ? addressClassesLabel(member.addressClasses)
+                                      : '—'}
+                                  </td>
+                                  <td className="nowrap">
+                                    <Badge tone={memberSourceTone(member.source)}>
+                                      {memberSourceLabel(member.source)}
+                                    </Badge>
+                                  </td>
+                                  <td className="nowrap">
+                                    <span className="row-actions">
+                                      {canManage ? (
+                                        <>
                                           <button
                                             type="button"
                                             className="link-button"
-                                            onClick={() => onExcludeMember(member)}
-                                            disabled={pending === `exclude-${member.id}`}
-                                            title="保留记录；以后重新导入也跳过"
+                                            onClick={() => onRemoveMember(member)}
+                                            disabled={pending === `remove-${member.id}`}
+                                            title="收口本次授权；重新导入会再进来"
                                           >
-                                            {pending === `exclude-${member.id}`
-                                              ? '标记中…'
-                                              : '不再导入'}
+                                            {pending === `remove-${member.id}` ? '移出中…' : '移出'}
                                           </button>
-                                        ) : null}
-                                      </>
-                                    ) : (
-                                      <span className="muted">—</span>
-                                    )}
-                                  </span>
-                                </td>
-                              </tr>
-                            ))}
+                                          {member.source === 'imported' ? (
+                                            <button
+                                              type="button"
+                                              className="link-button"
+                                              onClick={() => onExcludeMember(member)}
+                                              disabled={pending === `exclude-${member.id}`}
+                                              title="保留记录；以后重新导入也跳过"
+                                            >
+                                              {pending === `exclude-${member.id}`
+                                                ? '标记中…'
+                                                : '不再导入'}
+                                            </button>
+                                          ) : null}
+                                        </>
+                                      ) : (
+                                        <span className="muted">—</span>
+                                      )}
+                                    </span>
+                                  </td>
+                                </tr>
+                              )
+                            })}
                           </tbody>
                         </table>
                       </div>
