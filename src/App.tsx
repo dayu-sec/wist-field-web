@@ -20,6 +20,7 @@ import { HealthPage } from './pages/HealthPage'
 import { OverviewPage } from './pages/Overview'
 import { BusinessUnitPage } from './pages/BusinessUnitPage'
 import { BusinessUnitStructurePage } from './pages/BusinessUnitStructurePage'
+import { SecureAccessPage } from './pages/SecureAccessPage'
 import { IngestPage } from './pages/IngestPage'
 import { MetricsPage } from './pages/MetricsPage'
 import { NetworkPage } from './pages/NetworkPage'
@@ -36,6 +37,7 @@ const TABS: Tab[] = [
   'evidence',
   'topology',
   'business',
+  'secure-access',
   'retirement',
   'network',
   'software',
@@ -300,6 +302,8 @@ export default function App() {
           onSelect={(id) => navigate(`/business/structure?unit=${encodeURIComponent(id)}`)}
         />
       ) : null}
+
+      {route.tab === 'secure-access' ? <SecureAccessPage /> : null}
 
       {route.tab === 'topology' ? (
         <Suspense

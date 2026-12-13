@@ -8,6 +8,7 @@ export type Tab =
   | 'evidence'
   | 'topology'
   | 'business'
+  | 'secure-access'
   | 'retirement'
   | 'network'
   | 'software'
@@ -37,6 +38,7 @@ const TAB_LABELS: Record<Tab, string> = {
   evidence: '证据',
   topology: '资产拓扑',
   business: '业务单元',
+  'secure-access': '安全访问',
   retirement: '资产退役',
   network: '网络资产',
   software: '软件资产',
@@ -59,6 +61,7 @@ const NAV_MAIN: { tab: Tab; icon: ReactNode }[] = [
   { tab: 'evidence', icon: <IconEvidence /> },
   { tab: 'topology', icon: <IconTopology /> },
   { tab: 'business', icon: <IconBusiness /> },
+  { tab: 'secure-access', icon: <IconSecureAccess /> },
   { tab: 'retirement', icon: <IconRetirement /> },
   { tab: 'network', icon: <IconNetwork /> },
   { tab: 'software', icon: <IconSoftware /> },
@@ -135,6 +138,16 @@ function IconBusiness() {
       <rect x="9.2" y="2" width="5.2" height="4.2" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
       <rect x="5.4" y="9.8" width="5.2" height="4.2" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
       <path d="M4.2 6.2v2.2h7.6V6.2M8 8.4v1.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 安全访问：一面盾牌 + 一个进入点（命名的源地址集合）。 */
+function IconSecureAccess() {
+  return (
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+      <path d="M8 1.8 13 3.6v4.1c0 3-2.1 5.2-5 6.5-2.9-1.3-5-3.5-5-6.5V3.6Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M5.8 8h4.4M8.6 6.2 10.4 8l-1.8 1.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }

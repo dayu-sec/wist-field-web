@@ -140,8 +140,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    const envelope = payload as { error?: { code?: string; message?: string } } | null
-    const code = envelope?.error?.code ?? String(response.status)
+    // 两种错误体：BFF 自身是 `{ error: { code, message } }`，atlas 代理回来是
+    // `{ status, code, message }`。两种都认，否则 atlas 的 409/500 只剩一个状态码。
+    const envelope = payload as {
+      error?: { code?: string; message?: string }
+      code?: string
+      message?: string
+    } | null
+    const code = envelope?.error?.code ?? envelope?.code ?? String(response.status)
     if (response.status === 401) {
       // token 没了 / 过期 / 被撤销：清掉本地副本并让 App 弹出输入框。
       notifyUnauthorized()
@@ -153,7 +159,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(
       response.status,
       code,
-      envelope?.error?.message ?? response.statusText,
+      envelope?.error?.message ?? envelope?.message ?? response.statusText,
     )
   }
 
@@ -962,6 +968,206 @@ export async function closeBusinessMembership(id: string): Promise<void> {
     `/api/atlas/business-memberships/${encodeURIComponent(id)}`,
     { method: 'DELETE' },
   )
+}
+
+// ---------------------------------------------------------------------------
+// 安全访问单元（命名的地址集合）
+//
+// 单元只表达「一组源地址」：成员可以是主机（按主机当前的私网地址解析）、
+// 字面 IP 或 CIDR；端口 / 协议 / 方向交给下游策略。生效集合为空 = 拒绝全部
+// （fail-closed），不能当作「不限制」。写请求同样经 BFF 显式路由，
+// `X-Actor` 与客户由 BFF 注入。
+// ---------------------------------------------------------------------------
+
+export interface SecureAccessUnitItem {
+  id: string
+  name: string
+  purpose: string | null
+  externalId: string | null
+  sourceSystem: string | null
+  /** `manual` / `imported`。 */
+  origin: string
+  /** 由业务单元导入时记录的种子；`manual` 单元为 null。 */
+  sourceBusinessUnitId: string | null
+  /** `pinned`（导入时快照，默认）/ `tracking`（跟随，预留）。 */
+  evalMode: string
+  /** `active` / `retired`。 */
+  state: string
+  memberCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SecureAccessMemberItem {
+  id: string
+  unitId: string
+  /** `host` / `ip` / `cidr`。 */
+  targetKind: string
+  hostId: string | null
+  addr: string | null
+  addressFamily: string | null
+  /** `private` / `public` / `elastic` / `unknown`。 */
+  addressClasses: string[]
+  ifaceName: string | null
+  segmentId: string | null
+  /** `manual` / `imported`。 */
+  source: string
+  sourceBusinessUnitId: string | null
+  /** `active` / `excluded`；已关闭的成员由 `validTo` 表达。 */
+  state: string
+  validFrom: string
+  validTo: string | null
+}
+
+export interface SecureAccessEffectiveIpItem {
+  addr: string
+  /** `ipv4` / `ipv6`。 */
+  family: string
+  /** `private` / `public` / `elastic` / `unknown`。 */
+  addressClass: string
+  hostId: string | null
+  /** `observed` / `cloud` / `elastic` / `manual`。 */
+  origin: string
+}
+
+export interface SecureAccessEffectiveIps {
+  unitId: string
+  /** `pinned` / `tracking`。 */
+  mode: string
+  resolvedAt: string
+  /** 始终为 `deny`：空集合 = 拒绝全部。 */
+  emptyMeans: string
+  entries: SecureAccessEffectiveIpItem[]
+}
+
+export async function getSecureAccessUnits(): Promise<SecureAccessUnitItem[]> {
+  const body = await request<AtlasEnvelope<{ units: SecureAccessUnitItem[] }>>(
+    '/api/atlas/secure-access-units?limit=500',
+  )
+  return unwrapAtlas(body).units
+}
+
+export async function getSecureAccessUnit(
+  id: string,
+): Promise<{ unit: SecureAccessUnitItem; members: SecureAccessMemberItem[] }> {
+  const body = await request<
+    AtlasEnvelope<{ unit: SecureAccessUnitItem; members: SecureAccessMemberItem[] }>
+  >(`/api/atlas/secure-access-units/${encodeURIComponent(id)}`)
+  return unwrapAtlas(body)
+}
+
+export async function createSecureAccessUnit(input: {
+  name: string
+  purpose?: string | null
+  externalId?: string | null
+  sourceSystem?: string | null
+  evalMode?: string
+}): Promise<SecureAccessUnitItem> {
+  const body = await request<AtlasEnvelope<SecureAccessUnitItem>>(
+    '/api/atlas/secure-access-units',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  )
+  return unwrapAtlas(body)
+}
+
+export async function updateSecureAccessUnit(
+  id: string,
+  input: { name?: string; purpose?: string | null; evalMode?: string },
+): Promise<SecureAccessUnitItem> {
+  const body = await request<AtlasEnvelope<SecureAccessUnitItem>>(
+    `/api/atlas/secure-access-units/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  )
+  return unwrapAtlas(body)
+}
+
+export async function retireSecureAccessUnit(id: string): Promise<void> {
+  await request<AtlasEnvelope<unknown>>(
+    `/api/atlas/secure-access-units/${encodeURIComponent(id)}/retire`,
+    { method: 'POST' },
+  )
+}
+
+export async function getSecureAccessEffectiveIps(
+  id: string,
+  mode?: 'pinned' | 'live',
+): Promise<SecureAccessEffectiveIps> {
+  const suffix = mode ? `?mode=${mode}` : ''
+  const body = await request<AtlasEnvelope<SecureAccessEffectiveIps>>(
+    `/api/atlas/secure-access-units/${encodeURIComponent(id)}/effective-ips${suffix}`,
+  )
+  return unwrapAtlas(body)
+}
+
+/** 确认并固化 `pinned` 快照；返回固化后的生效集合。 */
+export async function pinSecureAccessUnit(id: string): Promise<SecureAccessEffectiveIps> {
+  const body = await request<AtlasEnvelope<SecureAccessEffectiveIps>>(
+    `/api/atlas/secure-access-units/${encodeURIComponent(id)}/pin`,
+    { method: 'POST' },
+  )
+  return unwrapAtlas(body)
+}
+
+export async function importSecureAccessFromBusinessUnit(input: {
+  unitId: string
+  businessUnitId: string
+  ifaceName?: string | null
+  segmentId?: string | null
+  addressClasses?: string[]
+}): Promise<{ imported: number; skipped: number }> {
+  const body = await request<AtlasEnvelope<{ imported: number; skipped: number }>>(
+    '/api/atlas/secure-access-units/import-from-business-unit',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  )
+  return unwrapAtlas(body)
+}
+
+export async function upsertSecureAccessMember(input: {
+  unitId: string
+  targetKind: string
+  hostId?: string | null
+  addr?: string | null
+  addressClasses?: string[]
+  ifaceName?: string | null
+  segmentId?: string | null
+  state?: string
+}): Promise<SecureAccessMemberItem> {
+  const body = await request<AtlasEnvelope<SecureAccessMemberItem>>(
+    '/api/atlas/secure-access-members',
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  )
+  return unwrapAtlas(body)
+}
+
+export async function closeSecureAccessMember(id: string): Promise<void> {
+  await request<AtlasEnvelope<unknown>>(
+    `/api/atlas/secure-access-members/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  )
+}
+
+export async function excludeSecureAccessMember(id: string): Promise<SecureAccessMemberItem> {
+  const body = await request<AtlasEnvelope<SecureAccessMemberItem>>(
+    `/api/atlas/secure-access-members/${encodeURIComponent(id)}/exclude`,
+    { method: 'POST' },
+  )
+  return unwrapAtlas(body)
 }
 
 /**
