@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { BusinessUnitTopology as BusinessUnitTopologyData } from '../api'
 import {
   isSystemService,
@@ -35,6 +35,31 @@ export function BusinessUnitTopologyDiagram({
     () => layoutTopology(visible.nodes, visible.edges),
     [visible],
   )
+  // 聚焦高亮：hover 任一节点时，只保留它和它直接相连的边/节点，其余降到背景。
+  // 密集图（一个单元几十个服务）靠这一招才能读数。
+  const [focusedId, setFocusedId] = useState<string | null>(null)
+  const relatedIds = useMemo(() => {
+    if (!focusedId) return null
+    const ids = new Set<string>([focusedId])
+    for (const edge of layout.edges) {
+      if (edge.bus) continue
+      if (edge.source === focusedId) ids.add(edge.target)
+      if (edge.target === focusedId) ids.add(edge.source)
+    }
+    return ids
+  }, [focusedId, layout.edges])
+  // 竖井总线没有端点：只要焦点节点的任一支线走这根竖井，整根总线就一起高亮。
+  const focusedGutters = useMemo(() => {
+    if (!focusedId) return null
+    const gutters = new Set<number>()
+    for (const edge of layout.edges) {
+      if (edge.bus || edge.gutter === null) continue
+      if (edge.source === focusedId || edge.target === focusedId) {
+        gutters.add(edge.gutter)
+      }
+    }
+    return gutters
+  }, [focusedId, layout.edges])
   // 自上而下：服务 → 主机 → 网段 → 网域。
   const counts = TOPOLOGY_LANES.map(
     (lane) => visible.nodes.filter((node) => node.kind === lane.kind).length,
@@ -67,27 +92,45 @@ export function BusinessUnitTopologyDiagram({
           className="bu-topology__canvas"
           style={{ width: layout.width, height: layout.height }}
         >
+          {layout.bands.map((band) => (
+            <div
+              key={band.tier}
+              className="bu-topology__band"
+              style={{ top: band.top, height: band.bottom - band.top }}
+            >
+              <span className="bu-topology__band-label">{band.label}</span>
+            </div>
+          ))}
           <svg
-            className="bu-topology__edges"
+            className={`bu-topology__edges${focusedId ? ' is-focused' : ''}`}
             width={layout.width}
             height={layout.height}
             aria-hidden="true"
           >
-            {layout.edges.map((edge) => (
-              <path
-                key={edge.id}
-                d={edge.path}
-                className={`bu-topology__edge bu-topology__edge--${edge.kind}`}
-              />
-            ))}
+            {layout.edges.map((edge) => {
+              const active =
+                focusedId !== null &&
+                (edge.bus
+                  ? edge.gutter !== null && focusedGutters?.has(edge.gutter) === true
+                  : edge.source === focusedId || edge.target === focusedId)
+              return (
+                <path
+                  key={edge.id}
+                  d={edge.path}
+                  className={`bu-topology__edge bu-topology__edge--${edge.kind} bu-topology__edge--w${edge.weight}${edge.bus ? ' is-bus' : ''}${active ? ' is-active' : ''}`}
+                  style={edge.width === undefined ? undefined : { strokeWidth: edge.width }}
+                />
+              )
+            })}
           </svg>
           {layout.nodes.map((node) => {
             const system =
               node.kind === 'service' && isSystemService(node.label)
+            const dimmed = relatedIds !== null && !relatedIds.has(node.id)
             return (
             <div
               key={node.id}
-              className={`bu-topology__node bu-topology__node--${node.kind}${system ? ' bu-topology__node--system' : ''}`}
+              className={`bu-topology__node bu-topology__node--${node.kind}${system ? ' bu-topology__node--system' : ''}${dimmed ? ' is-dimmed' : ''}`}
               style={{
                 left: node.x,
                 top: node.y,
@@ -95,6 +138,8 @@ export function BusinessUnitTopologyDiagram({
                 height: node.height,
               }}
               title={node.sublabel ? `${node.label} · ${node.sublabel}` : node.label}
+              onMouseEnter={() => setFocusedId(node.id)}
+              onMouseLeave={() => setFocusedId(null)}
             >
               <span className="bu-topology__label">{node.label}</span>
               {node.sublabel ? (

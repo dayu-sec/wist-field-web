@@ -90,7 +90,7 @@ test('sortHostsByName 返回新数组、按拼音序、不动入参', () => {
 
 // 结构图布局：泳道归属、排序、边的端点与丢失处理。
 
-import { layoutTopology, TOPOLOGY_LANES } from './businessUnitView.ts'
+import { layoutTopology, serviceTier, TOPOLOGY_LANES } from './businessUnitView.ts'
 
 const topologyNodes = [
   { id: 'h2', kind: 'host', label: 'host-b', properties: { machineId: 'm2' } },
@@ -145,13 +145,225 @@ test('结构图：自下而上四层（服务 / 主机 / 网段 / 网域）', ()
 test('结构图：边只连已知端点，跨层时从卡片边缘起笔', () => {
   const layout = layoutTopology(topologyNodes, topologyEdges)
   // e1 网域→网段、e2 主机→网段、e3 主机→服务 都保留；e4 端点缺失丢弃。
+  const wires = layout.edges.filter((edge) => !edge.bus)
   assert.deepEqual(
-    layout.edges.map((edge) => edge.id),
+    wires.map((edge) => edge.id),
     ['e1', 'e2', 'e3'],
   )
-  for (const edge of layout.edges) {
-    assert.match(edge.path, /^M -?\d+ -?\d+ C /)
+  const byId = new Map(layout.nodes.map((node) => [node.id, node]))
+  for (const edge of wires) {
+    assert.match(edge.path, /^M -?\d+(\.\d+)? -?\d+(\.\d+)? /)
+    const source = byId.get(edge.source)
+    const target = byId.get(edge.target)
+    // 起笔 / 落笔都在卡片的上下边缘上，不穿进卡片。
+    assert.ok(
+      edge.startY === source.y || edge.startY === source.y + source.height,
+      `${edge.id} startY=${edge.startY} 不在卡片边缘`,
+    )
+    assert.ok(
+      edge.endY === target.y || edge.endY === target.y + target.height,
+      `${edge.id} endY=${edge.endY} 不在卡片边缘`,
+    )
   }
+})
+
+test('结构图：同一张卡上的多条边分散到不同锚点，不再挤在中心', () => {
+  const nodes = [
+    { id: 'svc-a', kind: 'service', label: 'a' },
+    { id: 'svc-b', kind: 'service', label: 'b' },
+    { id: 'h1', kind: 'host', label: 'host' },
+  ]
+  const edges = [
+    { id: 'ea', kind: 'host_service_assoc', source: 'h1', target: 'svc-a' },
+    { id: 'eb', kind: 'host_service_assoc', source: 'h1', target: 'svc-b' },
+  ]
+  const layout = layoutTopology(nodes, edges)
+  const host = layout.nodes.find((node) => node.id === 'h1')
+  const anchors = layout.edges
+    .filter((edge) => !edge.bus)
+    .map((edge) => edge.startX)
+    .sort((a, b) => a - b)
+
+  assert.equal(anchors.length, 2)
+  assert.notEqual(anchors[0], anchors[1], '两条边不能落在同一个锚点')
+  for (const x of anchors) {
+    assert.ok(x > host.x && x < host.x + host.width, `锚点 ${x} 应在卡片内`)
+    assert.notEqual(x, host.x + host.width / 2, '不能全部落在卡片中点')
+  }
+})
+
+test('结构图：重心排序按邻接关系重排同层顺序，减少交叉', () => {
+  // 名字序是 a-svc / z-svc 与 host-a / host-z；直接按名字排两层会互相交叉。
+  const nodes = [
+    { id: 'svc-a', kind: 'service', label: 'a-svc' },
+    { id: 'svc-z', kind: 'service', label: 'z-svc' },
+    { id: 'host-a', kind: 'host', label: 'host-a' },
+    { id: 'host-z', kind: 'host', label: 'host-z' },
+  ]
+  const edges = [
+    { id: 'e1', kind: 'host_service_assoc', source: 'host-a', target: 'svc-z' },
+    { id: 'e2', kind: 'host_service_assoc', source: 'host-z', target: 'svc-a' },
+  ]
+  const layout = layoutTopology(nodes, edges)
+  const byId = new Map(layout.nodes.map((node) => [node.id, node]))
+
+  // 接 a-svc 的主机被拉到左边、接 z-svc 的放到右边 —— 两条边不再交叉。
+  assert.ok(byId.get('host-z').x < byId.get('host-a').x)
+  assert.ok(byId.get('svc-a').x < byId.get('svc-z').x)
+})
+
+test('结构图：同一行的边共用走线通道，拐角是圆角', () => {
+  const nodes = [
+    { id: 'svc-a', kind: 'service', label: 'a' },
+    { id: 'svc-b', kind: 'service', label: 'b' },
+    { id: 'h1', kind: 'host', label: 'h1' },
+  ]
+  // 一条边走到另一列，才需要水平通道；两条都从同一台主机引出，所以通道应相同。
+  const edges = [
+    { id: 'e1', kind: 'host_service_assoc', source: 'h1', target: 'svc-a' },
+    { id: 'e2', kind: 'host_service_assoc', source: 'h1', target: 'svc-b' },
+  ]
+  const layout = layoutTopology(nodes, edges)
+  const wires = layout.edges.filter((edge) => !edge.bus)
+  const [first, second] = wires
+
+  assert.equal(first.channelY, second.channelY, '同一行的边共用一根水平通道')
+  assert.ok(
+    Math.abs(first.startY - first.channelY) <= 8,
+    '通道贴着起点所在行，而不是两层中点',
+  )
+  assert.ok(
+    layout.edges.some((edge) => edge.path.includes('Q ')),
+    '跨列的边要用圆角拐弯',
+  )
+})
+
+test('结构图：竖段只走列间空隙，不穿过卡片', () => {
+  const nodes = [
+    { id: 'svc-a', kind: 'service', label: 'a' },
+    { id: 'svc-b', kind: 'service', label: 'b' },
+    { id: 'svc-c', kind: 'service', label: 'c' },
+    { id: 'h1', kind: 'host', label: 'h1' },
+  ]
+  const edges = [
+    { id: 'e1', kind: 'host_service_assoc', source: 'h1', target: 'svc-c' },
+    { id: 'e2', kind: 'host_service_assoc', source: 'h1', target: 'svc-a' },
+  ]
+  const layout = layoutTopology(nodes, edges)
+
+  for (const edge of layout.edges.filter((item) => !item.bus)) {
+    assert.notEqual(edge.gutterX, null, '跨行/跨列的边必须有竖井')
+    for (const card of layout.nodes) {
+      const inside =
+        edge.gutterX > card.x && edge.gutterX < card.x + card.width
+      assert.equal(
+        inside,
+        false,
+        `竖段 x=${edge.gutterX} 不能落在卡片 ${card.id} 里`,
+      )
+    }
+  }
+})
+
+test('结构图：同一竖井的同向竖段合并成一根总线（变粗）', () => {
+  const nodes = [
+    { id: 'svc-a', kind: 'service', label: 'a' },
+    { id: 'svc-b', kind: 'service', label: 'b' },
+    { id: 'svc-c', kind: 'service', label: 'c' },
+    { id: 'h1', kind: 'host', label: 'h1' },
+  ]
+  const edges = [
+    { id: 'e1', kind: 'host_service_assoc', source: 'h1', target: 'svc-a' },
+    { id: 'e2', kind: 'host_service_assoc', source: 'h1', target: 'svc-b' },
+    { id: 'e3', kind: 'host_service_assoc', source: 'h1', target: 'svc-c' },
+  ]
+  const layout = layoutTopology(nodes, edges)
+  const wires = layout.edges.filter((edge) => !edge.bus)
+  const buses = layout.edges.filter((edge) => edge.bus)
+
+  // 目标列 0 / 1 走同一根竖井，列 2 走另一根。
+  assert.equal(buses.length, 2)
+  assert.deepEqual(
+    buses.map((bus) => bus.count).sort((a, b) => a - b),
+    [1, 2],
+  )
+  // 条数越多总线越粗。
+  const thick = buses.find((bus) => bus.count === 2)
+  const thin = buses.find((bus) => bus.count === 1)
+  assert.ok(thick.width > thin.width)
+
+  // 支线不再自己画中间的竖段：每根线只剩「起点段 + 终点段」两个子路径。
+  for (const wire of wires) {
+    assert.equal(wire.path.split('M').length - 1, 2)
+    assert.notEqual(wire.gutterX, null)
+  }
+})
+
+test('服务分层判定：名称优先，端口兜底', () => {
+  const tier = (name, ports = []) => serviceTier(name, ports)
+  assert.equal(tier('nginx'), 0)
+  assert.equal(tier('caddy', [2019, 8080]), 0)
+  // operator 带 8080，但不能被判成数据层；也先于数据层前缀。
+  assert.equal(tier('postgres-operator', [8080]), 2)
+  assert.equal(tier('postgres', [5432]), 3)
+  assert.equal(tier('mysqld', [3306]), 3)
+  // 名字命中应用层时，不被它监听的数据端口带跑（java 会监很多端口）。
+  assert.equal(tier('java', [8080, 5432, 9200]), 1)
+  assert.equal(tier('sshd', [22]), 4)
+  assert.equal(tier('metrics-server', [10250]), 4)
+  assert.equal(tier('dss_monitor', [25816]), 4)
+  // 名称不认识时看端口（< 10000）。
+  assert.equal(tier('mystery', [5432]), 3)
+  assert.equal(tier('mystery', [6379]), 2)
+  assert.equal(tier('mystery', [8080]), 1)
+  assert.equal(tier('mystery', [22]), 4)
+  assert.equal(tier('mystery', [25816]), 5)
+})
+
+test('结构图：服务按分层排序并分带（接入在上、数据在下）', () => {
+  const nodes = [
+    { id: 'pg', kind: 'service', label: 'postgres', properties: { ports: [5432] } },
+    { id: 'app', kind: 'service', label: 'biz-api', properties: { ports: [8080] } },
+    { id: 'web', kind: 'service', label: 'nginx', properties: { ports: [80, 443] } },
+    { id: 'h1', kind: 'host', label: 'h1' },
+  ]
+  const edges = [
+    { id: 'e1', kind: 'host_service_assoc', source: 'h1', target: 'pg' },
+    { id: 'e2', kind: 'host_service_assoc', source: 'h1', target: 'app' },
+    { id: 'e3', kind: 'host_service_assoc', source: 'h1', target: 'web' },
+  ]
+  const layout = layoutTopology(nodes, edges)
+  const byId = new Map(layout.nodes.map((node) => [node.id, node]))
+
+  // 接入 → 应用 → 数据，自上而下。
+  assert.ok(byId.get('web').y < byId.get('app').y)
+  assert.ok(byId.get('app').y < byId.get('pg').y)
+  assert.deepEqual(
+    layout.bands.map((band) => band.label),
+    ['接入', '应用', '数据'],
+  )
+})
+
+test('结构图：边的 weight 反映两端扇出，中枢连接更淡', () => {
+  const nodes = [
+    { id: 'svc-hub', kind: 'service', label: 'hub' },
+    { id: 'svc-one', kind: 'service', label: 'one' },
+    { id: 'h1', kind: 'host', label: 'h1' },
+    { id: 'h2', kind: 'host', label: 'h2' },
+    { id: 'h3', kind: 'host', label: 'h3' },
+    { id: 'h4', kind: 'host', label: 'h4' },
+  ]
+  const edges = [
+    { id: 'e1', kind: 'host_service_assoc', source: 'h1', target: 'svc-hub' },
+    { id: 'e2', kind: 'host_service_assoc', source: 'h2', target: 'svc-hub' },
+    { id: 'e3', kind: 'host_service_assoc', source: 'h3', target: 'svc-hub' },
+    { id: 'e4', kind: 'host_service_assoc', source: 'h4', target: 'svc-one' },
+  ]
+  const layout = layoutTopology(nodes, edges)
+  const weight = new Map(layout.edges.map((edge) => [edge.id, edge.weight]))
+
+  assert.equal(weight.get('e1'), 3)
+  assert.equal(weight.get('e4'), 1)
 })
 
 test('系统服务识别：k8s / 容器运行时 / 监控 agent 默认隐藏，业务组件保留', () => {
@@ -189,7 +401,7 @@ test('结构图：一层放不下时按列数换行，而不是横向溢出', ()
     kind: 'service',
     label: `svc-${index}`,
   }))
-  // 410px 只放得下 2 列（190 + 10 + 190 + 10 = 400）。
+  // 410px 只放得下 2 列（190 + 24 + 190 = 404）。
   const layout = layoutTopology(services, [], 410)
   const byId = new Map(layout.nodes.map((node) => [node.id, node]))
 
@@ -200,7 +412,7 @@ test('结构图：一层放不下时按列数换行，而不是横向溢出', ()
   assert.equal(byId.get('svc-0').y, byId.get('svc-1').y)
   assert.ok(byId.get('svc-2').y > byId.get('svc-0').y)
   assert.ok(byId.get('svc-1').x > byId.get('svc-0').x)
-  assert.equal(layout.width, 390)
+  assert.equal(layout.width, 456)
 })
 
 test('只看业务服务：系统服务节点和它的边一起移除', () => {

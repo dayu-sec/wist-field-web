@@ -3522,6 +3522,23 @@ a:focus-visible {
   position: relative;
 }
 
+/* 服务分层带：左侧标签 + 细分隔线，告诉读者这一横排是接入还是数据。 */
+.bu-topology__band {
+  position: absolute;
+  left: 0;
+  width: 52px;
+  border-right: 1px dashed var(--border);
+  pointer-events: none;
+}
+
+.bu-topology__band-label {
+  display: inline-block;
+  padding: 2px 6px 0 0;
+  color: var(--text-3);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
 .bu-topology__edges {
   position: absolute;
   inset: 0;
@@ -3532,6 +3549,52 @@ a:focus-visible {
   fill: none;
   stroke: var(--border-strong);
   stroke-width: 1.2;
+  /* 默认就压一档：密集图里满饱和的线会糊成一片。 */
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
+
+/* 按起点扇出减重：连得越多越细越淡，中枢服务就不会抢满屏视觉。 */
+.bu-topology__edge--w1 {
+  stroke-width: 1.5;
+  opacity: 0.8;
+}
+
+.bu-topology__edge--w2 {
+  stroke-width: 1.2;
+  opacity: 0.62;
+}
+
+.bu-topology__edge--w3 {
+  stroke-width: 1.0;
+  opacity: 0.5;
+}
+
+.bu-topology__edge--w4 {
+  stroke-width: 0.9;
+  opacity: 0.42;
+}
+
+.bu-topology__edge--w5 {
+  stroke-width: 0.8;
+  opacity: 0.36;
+}
+
+/* 竖井总线：同方向竖段合并成的粗线，按段变粗。颜色沿用所属层对的边色；
+   平头连接（不用圆头，不然整根看起来像胶囊）。 */
+.bu-topology__edge.is-bus {
+  stroke-dasharray: none;
+  stroke-linecap: butt;
+  opacity: 0.55;
+}
+
+/* hover 聚焦：只留相关的边，其余降到背景（不是消失 —— 要留“全局还在”的上下文）。 */
+.bu-topology__edges.is-focused .bu-topology__edge {
+  opacity: 0.16;
+}
+
+.bu-topology__edges.is-focused .bu-topology__edge.is-active {
+  opacity: 1;
 }
 
 .bu-topology__edge--host_network_assoc {
@@ -3561,6 +3624,12 @@ a:focus-visible {
   color: var(--text-2);
   font-size: 12px;
   line-height: 1.25;
+  transition: opacity 0.15s ease;
+}
+
+/* 聚焦时把无关节点一起压下去，但不至于整张图"空掉"。 */
+.bu-topology__node.is-dimmed {
+  opacity: 0.55;
 }
 
 .bu-topology__node--network_domain {
