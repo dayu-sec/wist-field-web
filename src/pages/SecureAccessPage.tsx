@@ -40,6 +40,7 @@ import {
   unitStateLabel,
   unitStateTone,
 } from '../secureAccessView'
+import { activeNameTaken } from '../uniqueName'
 import { formatDateTime, formatRelativeTime } from '../format'
 import { Badge, Block, Card, Empty, ErrorBanner, PageShell } from '../components/ui'
 
@@ -242,10 +243,18 @@ export function SecureAccessPage() {
     }
   }
 
+  const nameTaken = (name: string, excludeId?: string) =>
+    activeNameTaken(units ?? [], name, excludeId)
+
   const onCreate = () => {
     const name = newName.trim()
     if (!name) {
       setError('单元名称不能为空')
+      return
+    }
+    // 同租户内名称唯一（trim + 大小写归一）；后端也会拦，这里先给个即时提示。
+    if (nameTaken(name)) {
+      setError('已存在同名单元，请换一个名称')
       return
     }
     void run('create', async () => {
@@ -270,6 +279,10 @@ export function SecureAccessPage() {
     const name = editName.trim()
     if (!name) {
       setError('单元名称不能为空')
+      return
+    }
+    if (nameTaken(name, selectedUnit.id)) {
+      setError('已存在同名单元，请换一个名称')
       return
     }
     void run('edit', async () => {

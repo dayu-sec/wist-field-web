@@ -21,6 +21,7 @@ import {
   unassignedHosts,
 } from '../businessUnitView'
 import { formatRelativeTime } from '../format'
+import { activeNameTaken } from '../uniqueName'
 import { Badge, Block, Card, Empty, ErrorBanner, PageShell, type BadgeTone } from '../components/ui'
 
 function errorText(err: unknown): string {
@@ -198,10 +199,18 @@ export function BusinessUnitPage({
     }
   }
 
+  const nameTaken = (name: string, excludeId?: string) =>
+    activeNameTaken(units ?? [], name, excludeId)
+
   const onCreate = () => {
     const name = newName.trim()
     if (!name) {
       setError('业务单元名称不能为空')
+      return
+    }
+    // 同租户内生效单元名称唯一；后端也拦，这里先给个即时提示。
+    if (nameTaken(name)) {
+      setError('已存在同名业务单元，请换一个名称')
       return
     }
     void run('create', async () => {
@@ -222,6 +231,10 @@ export function BusinessUnitPage({
     const name = editingName.trim()
     if (!name) {
       setError('业务单元名称不能为空')
+      return
+    }
+    if (nameTaken(name, selectedUnit.id)) {
+      setError('已存在同名业务单元，请换一个名称')
       return
     }
     void run('rename', async () => {
