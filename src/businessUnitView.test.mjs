@@ -145,7 +145,7 @@ test('结构图：自下而上四层（服务 / 主机 / 网段 / 网域）', ()
 test('结构图：边只连已知端点，跨层时从卡片边缘起笔', () => {
   const layout = layoutTopology(topologyNodes, topologyEdges)
   // e1 网域→网段、e2 主机→网段、e3 主机→服务 都保留；e4 端点缺失丢弃。
-  const wires = layout.edges.filter((edge) => !edge.bus)
+  const wires = layout.edges
   assert.deepEqual(
     wires.map((edge) => edge.id),
     ['e1', 'e2', 'e3'],
@@ -180,7 +180,6 @@ test('结构图：同一张卡上的多条边分散到不同锚点，不再挤�
   const layout = layoutTopology(nodes, edges)
   const host = layout.nodes.find((node) => node.id === 'h1')
   const anchors = layout.edges
-    .filter((edge) => !edge.bus)
     .map((edge) => edge.startX)
     .sort((a, b) => a - b)
 
@@ -224,8 +223,7 @@ test('结构图：同一行的边共用走线通道，拐角是圆角', () => {
     { id: 'e2', kind: 'host_service_assoc', source: 'h1', target: 'svc-b' },
   ]
   const layout = layoutTopology(nodes, edges)
-  const wires = layout.edges.filter((edge) => !edge.bus)
-  const [first, second] = wires
+  const [first, second] = layout.edges
 
   assert.equal(first.channelY, second.channelY, '同一行的边共用一根水平通道')
   assert.ok(
@@ -238,64 +236,124 @@ test('结构图：同一行的边共用走线通道，拐角是圆角', () => {
   )
 })
 
-test('结构图：竖段只走列间空隙，不穿过卡片', () => {
+function assertOrthogonalAndClear(layout) {
+  for (const edge of layout.edges) {
+    assert.ok(edge.points.length >= 2, edge.id)
+    assert.deepEqual(edge.points[0], { x: edge.startX, y: edge.startY })
+    assert.deepEqual(edge.points[edge.points.length - 1], {
+      x: edge.endX,
+      y: edge.endY,
+    })
+    for (let index = 0; index < edge.points.length - 1; index += 1) {
+      const current = edge.points[index]
+      const next = edge.points[index + 1]
+      const horizontal = Math.abs(current.y - next.y) < 0.01
+      const vertical = Math.abs(current.x - next.x) < 0.01
+      assert.ok(horizontal || vertical, `${edge.id} 必须是正交折线`)
+      for (const card of layout.nodes) {
+        if (horizontal) {
+          const insideY =
+            current.y > card.y + 0.01 &&
+            current.y < card.y + card.height - 0.01
+          const overlapsX =
+            Math.max(current.x, next.x) > card.x + 0.01 &&
+            Math.min(current.x, next.x) < card.x + card.width - 0.01
+          assert.equal(
+            insideY && overlapsX,
+            false,
+            `${edge.id} 的水平段穿过了卡片 ${card.id}`,
+          )
+        } else {
+          const insideX =
+            current.x > card.x + 0.01 &&
+            current.x < card.x + card.width - 0.01
+          const overlapsY =
+            Math.max(current.y, next.y) > card.y + 0.01 &&
+            Math.min(current.y, next.y) < card.y + card.height - 0.01
+          assert.equal(
+            insideX && overlapsY,
+            false,
+            `${edge.id} 的竖直段穿过了卡片 ${card.id}`,
+          )
+        }
+      }
+    }
+  }
+}
+
+test('结构图：正交走线避让卡片，不穿过任何卡片', () => {
+  const layout = layoutTopology(topologyNodes, topologyEdges)
+  assertOrthogonalAndClear(layout)
+})
+
+test('结构图：绕行多行时才走空隙，不穿过中间行的卡片', () => {
+  const services = Array.from({ length: 6 }, (_, index) => ({
+    id: `svc-${index}`,
+    kind: 'service',
+    label: `svc-${index}`,
+  }))
+  const hosts = Array.from({ length: 6 }, (_, index) => ({
+    id: `host-${index}`,
+    kind: 'host',
+    label: `host-${index}`,
+  }))
+  const edges = services.map((_, index) => ({
+    id: `e-${index}`,
+    kind: 'host_service_assoc',
+    source: `host-${index}`,
+    target: `svc-${index}`,
+  }))
+  const layout = layoutTopology([...services, ...hosts], edges)
+  assert.equal(layout.edges.length, 6)
+  assertOrthogonalAndClear(layout)
+})
+
+test('结构图：相邻层同列直连是直线，不再绕到竖井折返', () => {
+  // 对应结构图底部「网段 → 网域」两层：两个子网各在自己的 VPC 正上方。
   const nodes = [
-    { id: 'svc-a', kind: 'service', label: 'a' },
-    { id: 'svc-b', kind: 'service', label: 'b' },
-    { id: 'svc-c', kind: 'service', label: 'c' },
-    { id: 'h1', kind: 'host', label: 'h1' },
+    { id: 'sn-sec', kind: 'network_segment', label: 'sn-sec-gz-a' },
+    { id: 'sn-dev', kind: 'network_segment', label: 'sn-dev-gz06-a' },
+    { id: 'vpc-sec', kind: 'network_domain', label: 'vpc-sec' },
+    { id: 'vpc-dev', kind: 'network_domain', label: 'vpc-dev' },
   ]
   const edges = [
-    { id: 'e1', kind: 'host_service_assoc', source: 'h1', target: 'svc-c' },
-    { id: 'e2', kind: 'host_service_assoc', source: 'h1', target: 'svc-a' },
+    {
+      id: 'e-sec',
+      kind: 'network_domain_assoc',
+      source: 'vpc-sec',
+      target: 'sn-sec',
+    },
+    {
+      id: 'e-dev',
+      kind: 'network_domain_assoc',
+      source: 'vpc-dev',
+      target: 'sn-dev',
+    },
   ]
   const layout = layoutTopology(nodes, edges)
-
-  for (const edge of layout.edges.filter((item) => !item.bus)) {
-    assert.notEqual(edge.gutterX, null, '跨行/跨列的边必须有竖井')
-    for (const card of layout.nodes) {
-      const inside =
-        edge.gutterX > card.x && edge.gutterX < card.x + card.width
-      assert.equal(
-        inside,
-        false,
-        `竖段 x=${edge.gutterX} 不能落在卡片 ${card.id} 里`,
-      )
-    }
+  assertOrthogonalAndClear(layout)
+  for (const edge of layout.edges) {
+    assert.equal(edge.points.length, 2, `${edge.id} 应直上直下`)
+    assert.equal(edge.points[0].x, edge.points[1].x, `${edge.id} 不应横向绕行`)
+    assert.equal(edge.path.includes('Q '), false, `${edge.id} 不应有拐角`)
   }
 })
 
-test('结构图：同一竖井的同向竖段合并成一根总线（变粗）', () => {
+test('结构图：相邻层错列连接只做最少折弯，不走回头路', () => {
   const nodes = [
     { id: 'svc-a', kind: 'service', label: 'a' },
     { id: 'svc-b', kind: 'service', label: 'b' },
-    { id: 'svc-c', kind: 'service', label: 'c' },
     { id: 'h1', kind: 'host', label: 'h1' },
   ]
   const edges = [
     { id: 'e1', kind: 'host_service_assoc', source: 'h1', target: 'svc-a' },
     { id: 'e2', kind: 'host_service_assoc', source: 'h1', target: 'svc-b' },
-    { id: 'e3', kind: 'host_service_assoc', source: 'h1', target: 'svc-c' },
   ]
   const layout = layoutTopology(nodes, edges)
-  const wires = layout.edges.filter((edge) => !edge.bus)
-  const buses = layout.edges.filter((edge) => edge.bus)
-
-  // 目标列 0 / 1 走同一根竖井，列 2 走另一根。
-  assert.equal(buses.length, 2)
-  assert.deepEqual(
-    buses.map((bus) => bus.count).sort((a, b) => a - b),
-    [1, 2],
-  )
-  // 条数越多总线越粗。
-  const thick = buses.find((bus) => bus.count === 2)
-  const thin = buses.find((bus) => bus.count === 1)
-  assert.ok(thick.width > thin.width)
-
-  // 支线不再自己画中间的竖段：每根线只剩「起点段 + 终点段」两个子路径。
-  for (const wire of wires) {
-    assert.equal(wire.path.split('M').length - 1, 2)
-    assert.notEqual(wire.gutterX, null)
+  assertOrthogonalAndClear(layout)
+  for (const edge of layout.edges) {
+    // 起笔 + 一次拐弯 + 落笔：4 个点就够了，不应该再多绕一个竖井来回。
+    assert.ok(edge.points.length <= 4, `${edge.id} 折弯过多: ${JSON.stringify(edge.points)}`)
   }
 })
 
@@ -401,8 +459,8 @@ test('结构图：一层放不下时按列数换行，而不是横向溢出', ()
     kind: 'service',
     label: `svc-${index}`,
   }))
-  // 410px 只放得下 2 列（190 + 24 + 190 = 404）。
-  const layout = layoutTopology(services, [], 410)
+  // 470px 扣掉左侧 52px 标签后可用 418，放得下 2 列（184 + 24 + 184 = 392）。
+  const layout = layoutTopology(services, [], 470)
   const byId = new Map(layout.nodes.map((node) => [node.id, node]))
 
   assert.equal(byId.get('svc-0').row, 0)
@@ -412,7 +470,59 @@ test('结构图：一层放不下时按列数换行，而不是横向溢出', ()
   assert.equal(byId.get('svc-0').y, byId.get('svc-1').y)
   assert.ok(byId.get('svc-2').y > byId.get('svc-0').y)
   assert.ok(byId.get('svc-1').x > byId.get('svc-0').x)
-  assert.equal(layout.width, 456)
+  assert.equal(layout.width, 444)
+})
+
+test('结构图：每行单独居中，画布不超出可用宽度', () => {
+  const nodes = [
+    { id: 'svc-a', kind: 'service', label: 'a' },
+    { id: 'svc-b', kind: 'service', label: 'b' },
+    { id: 'svc-c', kind: 'service', label: 'c' },
+    { id: 'h1', kind: 'host', label: 'h1' },
+  ]
+  const layout = layoutTopology(nodes, [], 1080)
+  const byId = new Map(layout.nodes.map((node) => [node.id, node]))
+  // 画布 = 52（标签）+ 5 列网格，不再超出 1080 的可用宽度。
+  assert.ok(layout.width <= 1080, `width=${layout.width}`)
+  const gridCenter = 52 + (layout.width - 52) / 2
+  // 3 张卡的行居中：首尾卡中点与网格中心对齐。
+  const rowLeft = byId.get('svc-a').x
+  const rowRight = byId.get('svc-c').x + byId.get('svc-c').width
+  assert.equal((rowLeft + rowRight) / 2, gridCenter)
+  // 单独一张卡也居中。
+  assert.equal(byId.get('h1').x + byId.get('h1').width / 2, gridCenter)
+})
+
+test('结构图：半列居中的行不会把竖线挤到左侧标签栏', () => {
+  // 同一层 9 个服务拆成 5 + 4 两行：4 张卡的一行居中后会错开半列，
+  // 上下两行没有共享的列间隙，走线要逐行换空隙，但不能跑进左侧标签栏。
+  const services = Array.from({ length: 9 }, (_, index) => ({
+    id: `svc-${index}`,
+    kind: 'service',
+    label: `svc-${index}`,
+  }))
+  const hosts = Array.from({ length: 5 }, (_, index) => ({
+    id: `host-${index}`,
+    kind: 'host',
+    label: `host-${index}`,
+  }))
+  const edges = services.map((svc, index) => ({
+    id: `e-${svc.id}`,
+    kind: 'host_service_assoc',
+    source: `host-${index % 5}`,
+    target: svc.id,
+  }))
+  const layout = layoutTopology([...services, ...hosts], edges)
+  for (const edge of layout.edges) {
+    const xs = [...edge.path.matchAll(/M? ?(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)/g)].map(
+      (match) => Number(match[1]),
+    )
+    assert.ok(xs.length > 0, edge.id)
+    assert.ok(
+      Math.min(...xs) >= 52,
+      `${edge.id} 的走线不能进入左侧标签栏（min x=${Math.min(...xs)}）`,
+    )
+  }
 })
 
 test('只看业务服务：系统服务节点和它的边一起移除', () => {

@@ -788,7 +788,14 @@ export function NetworkPage({
                       />
                     ) : null}
                     {graph && graph.nodes.length > 0 ? (
-                      <div style={{ height: 'calc(100vh - 360px)', minHeight: 520, display: 'flex' }}>
+                      // 只给最小高度、不锁死高度：多 VPC 全视角下内容可能高于一屏，
+                      // 让页面自然撑开滚动，避免图被内部滚动区裁掉下半部分。
+                      <div
+                        style={{
+                          minHeight: 'max(520px, calc(100vh - 360px))',
+                          display: 'flex',
+                        }}
+                      >
                         <NetworkDomainDiagram
                           graph={graph}
                           theme={theme}

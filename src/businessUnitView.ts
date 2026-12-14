@@ -157,23 +157,15 @@ export interface TopologyLayoutEdge {
   source: string
   target: string
   path: string
+  /** 正交折线的拐点（含卡片边缘的起止点），已去掉共线冗余点。 */
+  points: Array<{ x: number; y: number }>
   /** 起点在卡片上的锚点（已按对端位置分散，不再全部挤在卡片中心）。 */
   startX: number
   startY: number
   endX: number
   endY: number
-  /** 水平走线通道的 y（贴着起点所在行；同一行的边共用这根通道）。 */
+  /** 首段水平走线的 y；纯竖直直连时退回 startY。 */
   channelY: number
-  /** 竖井的 x（列间空隙）；同列直连的边为 null（不拐弯）。 */
-  gutterX: number | null
-  /** 所属竖井编号（总线与它的支线用同一个值，hover 时一起高亮）。 */
-  gutter: number | null
-  /** 竖井里合并了多少条边（总线用；支线为 1）。 */
-  count: number
-  /** 总线标记：同方向竖段合并成的粗线（kind 仍保留底层的边类型，用来取颜色）。 */
-  bus?: boolean
-  /** 总线粗细（按键数递增）；支线为 undefined，走 CSS 的 weight 分级。 */
-  width?: number
   /** 起点的扇出（1..5）：连得越多，线应越细越淡，"中枢服务"不抢视觉。 */
   weight: number
 }
@@ -352,7 +344,7 @@ export function serviceTier(name: string, ports: readonly number[] = []): number
   return TIER_OTHER
 }
 
-const CARD_WIDTH = 190
+const CARD_WIDTH = 184
 const CARD_HEIGHT = 34
 /** 列间距就是竖井：线的竖直段只能走这里，不能穿过卡片。 */
 const COLUMN_GAP = 24
@@ -479,6 +471,501 @@ function polylinePath(
   return parts.join(' ')
 }
 
+// ---------------------------------------------------------------------------
+// 正交走线：Sugiyama 分层 + 正交可见性网格上的带拐弯惩罚 A*
+//
+// 经典做法分两步：
+// 1. 节点已按层/行排好，同层顺序由上面的重心法（barycenter）减少交叉；
+// 2. 把所有卡片向外扩一圈作为障碍，取卡片边界与行间空隙生成压缩网格，
+//    在网格上跑带拐弯惩罚的最短路（A*）。这样相邻层的同列直连就是一条直线，
+//    需要绕障时也只在空隙里走，不会再出现绕到竖井再折返的怪异括号。
+// ---------------------------------------------------------------------------
+
+/** 卡片外扩的避让边距：线可以贴着这个边界走，但不能穿过卡片内区。 */
+const ROUTE_CLEARANCE = 2
+/** 从卡片边缘伸出 / 收进的竖直引线段长度。 */
+const ROUTE_START_STUB = 6
+const ROUTE_END_STUB = 8
+/** 每拐一次弯的代价（像素等价）：先少折弯，再取总长度最短。 */
+const ROUTE_BEND_PENALTY = 18
+
+const DIR_UP = 0
+const DIR_RIGHT = 1
+const DIR_DOWN = 2
+const DIR_LEFT = 3
+const DIR_OPPOSITE = [DIR_DOWN, DIR_LEFT, DIR_UP, DIR_RIGHT] as const
+
+type RouteRect = { left: number; right: number; top: number; bottom: number }
+type RoutePoint = { x: number; y: number }
+
+type RoutedEdge = {
+  edge: TopologyEdgeLike
+  source: TopologyLayoutNode
+  target: TopologyLayoutNode
+}
+
+type RoutePorts = {
+  downward: boolean
+  startX: number
+  startY: number
+  endX: number
+  endY: number
+  startStubY: number
+  endStubY: number
+}
+
+function roundKey(value: number): number {
+  return Math.round(value * 10)
+}
+
+function routePorts(
+  item: RoutedEdge,
+  startAnchors: Map<string, number>,
+  endAnchors: Map<string, number>,
+): RoutePorts {
+  const { edge, source, target } = item
+  const downward = target.lane > source.lane
+  const dirY = downward ? 1 : -1
+  const startX = round1(
+    startAnchors.get(edge.id) ?? source.x + source.width / 2,
+  )
+  const startY = downward ? source.y + source.height : source.y
+  const endX = round1(endAnchors.get(edge.id) ?? target.x + target.width / 2)
+  const endY = downward ? target.y : target.y + target.height
+  return {
+    downward,
+    startX,
+    startY,
+    endX,
+    endY,
+    startStubY: round1(startY + dirY * ROUTE_START_STUB),
+    endStubY: round1(endY - dirY * ROUTE_END_STUB),
+  }
+}
+
+function simplifyOrthogonal(points: RoutePoint[]): RoutePoint[] {
+  const deduped: RoutePoint[] = []
+  for (const point of points) {
+    const last = deduped[deduped.length - 1]
+    if (
+      last &&
+      Math.abs(last.x - point.x) < 0.01 &&
+      Math.abs(last.y - point.y) < 0.01
+    ) {
+      continue
+    }
+    deduped.push(point)
+  }
+  const simplified: RoutePoint[] = []
+  for (const point of deduped) {
+    while (simplified.length >= 2) {
+      const prev = simplified[simplified.length - 2]
+      const current = simplified[simplified.length - 1]
+      const sameX =
+        Math.abs(prev.x - current.x) < 0.01 &&
+        Math.abs(current.x - point.x) < 0.01
+      const sameY =
+        Math.abs(prev.y - current.y) < 0.01 &&
+        Math.abs(current.y - point.y) < 0.01
+      if (!sameX && !sameY) break
+      simplified.pop()
+    }
+    simplified.push(point)
+  }
+  return simplified
+}
+
+function fallbackRoutePoints(ports: RoutePorts): RoutePoint[] {
+  return simplifyOrthogonal([
+    { x: ports.startX, y: ports.startY },
+    { x: ports.startX, y: ports.startStubY },
+    { x: ports.endX, y: ports.startStubY },
+    { x: ports.endX, y: ports.endStubY },
+    { x: ports.endX, y: ports.endY },
+  ])
+}
+
+function channelYOf(points: RoutePoint[], fallback: number): number {
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const current = points[index]
+    const next = points[index + 1]
+    if (
+      Math.abs(current.y - next.y) < 0.01 &&
+      Math.abs(current.x - next.x) > 0.01
+    ) {
+      return round1(current.y)
+    }
+  }
+  return fallback
+}
+
+type HeapEntry = { f: number; g: number; state: number }
+
+/** 逐条边在压缩正交网格上做带拐弯惩罚的 A*，返回布局边。 */
+function routeEdgesOrthogonal(
+  nodes: TopologyLayoutNode[],
+  routed: RoutedEdge[],
+  startAnchors: Map<string, number>,
+  endAnchors: Map<string, number>,
+  outgoing: Map<string, RoutedEdge[]>,
+  incoming: Map<string, RoutedEdge[]>,
+  canvasWidth: number,
+): TopologyLayoutEdge[] {
+  if (routed.length === 0) return []
+
+  const obstacles: RouteRect[] = nodes.map((card) => ({
+    left: card.x - ROUTE_CLEARANCE,
+    right: card.x + card.width + ROUTE_CLEARANCE,
+    top: card.y - ROUTE_CLEARANCE,
+    bottom: card.y + card.height + ROUTE_CLEARANCE,
+  }))
+
+  const xSet = new Set<number>()
+  const ySet = new Set<number>()
+  const addX = (value: number) => {
+    const x = round1(value)
+    if (x >= PAD_LEFT && x <= canvasWidth) xSet.add(x)
+  }
+  const addY = (value: number) => {
+    const y = round1(value)
+    if (y >= 0) ySet.add(y)
+  }
+
+  for (const obstacle of obstacles) {
+    addX(obstacle.left)
+    addX(obstacle.right)
+    addY(obstacle.top)
+    addY(obstacle.bottom)
+  }
+
+  const portsById = new Map<string, RoutePorts>()
+  for (const item of routed) {
+    const ports = routePorts(item, startAnchors, endAnchors)
+    portsById.set(item.edge.id, ports)
+    addX(ports.startX)
+    addX(ports.endX)
+    addY(ports.startStubY)
+    addY(ports.endStubY)
+  }
+
+  // 行内卡片之间的空隙中点（列间竖井中线），给 A* 多一条避障可走的线。
+  const cardsByRow = new Map<number, TopologyLayoutNode[]>()
+  for (const card of nodes) pushInto(cardsByRow, card.y, card)
+  const rowYs = Array.from(cardsByRow.keys()).sort((left, right) => left - right)
+  for (const y of rowYs) {
+    const cards = cardsByRow.get(y) ?? []
+    const blocked = cards
+      .map(
+        (card) =>
+          [card.x - ROUTE_CLEARANCE, card.x + card.width + ROUTE_CLEARANCE] as [
+            number,
+            number,
+          ],
+      )
+      .sort((left, right) => left[0] - right[0])
+    const free: Array<[number, number]> = []
+    let cursor = PAD_LEFT
+    for (const [lo, hi] of blocked) {
+      if (lo > cursor) free.push([cursor, Math.min(lo, canvasWidth)])
+      cursor = Math.max(cursor, hi)
+    }
+    if (cursor < canvasWidth) free.push([cursor, canvasWidth])
+    for (const [lo, hi] of free) {
+      if (hi - lo >= 8) addX((lo + hi) / 2)
+    }
+  }
+  // 行与行之间的水平通道中点。
+  for (let index = 0; index < rowYs.length - 1; index += 1) {
+    const upper = cardsByRow.get(rowYs[index]) ?? []
+    const lower = cardsByRow.get(rowYs[index + 1]) ?? []
+    const bottom = Math.max(...upper.map((card) => card.y + card.height))
+    const top = Math.min(...lower.map((card) => card.y))
+    if (top - bottom > ROUTE_CLEARANCE * 2 + 1) addY((bottom + top) / 2)
+  }
+
+  const xValues = Array.from(xSet).sort((left, right) => left - right)
+  const yValues = Array.from(ySet).sort((left, right) => left - right)
+  const nx = xValues.length
+  const ny = yValues.length
+
+  const fallback = (item: RoutedEdge): TopologyLayoutEdge => {
+    const ports = portsById.get(item.edge.id) ?? routePorts(item, startAnchors, endAnchors)
+    const points = fallbackRoutePoints(ports)
+    const fanout = Math.max(
+      outgoing.get(item.edge.source)?.length ?? 1,
+      incoming.get(item.edge.target)?.length ?? 1,
+    )
+    return {
+      id: item.edge.id,
+      kind: item.edge.kind,
+      source: item.edge.source,
+      target: item.edge.target,
+      path: polylinePath(points),
+      points,
+      startX: ports.startX,
+      startY: ports.startY,
+      endX: ports.endX,
+      endY: ports.endY,
+      channelY: channelYOf(points, ports.startY),
+      weight: Math.min(5, Math.max(1, fanout)),
+    }
+  }
+
+  if (nx < 2 || ny < 2) return routed.map(fallback)
+
+  const xIndex = new Map<number, number>()
+  xValues.forEach((value, index) => xIndex.set(roundKey(value), index))
+  const yIndex = new Map<number, number>()
+  yValues.forEach((value, index) => yIndex.set(roundKey(value), index))
+
+  const hOpen = new Uint8Array((nx - 1) * ny)
+  for (let yi = 0; yi < ny; yi += 1) {
+    const y = yValues[yi]
+    for (let xi = 0; xi < nx - 1; xi += 1) {
+      const x1 = xValues[xi]
+      const x2 = xValues[xi + 1]
+      let blocked = false
+      for (const obstacle of obstacles) {
+        if (
+          y > obstacle.top &&
+          y < obstacle.bottom &&
+          x2 > obstacle.left &&
+          x1 < obstacle.right
+        ) {
+          blocked = true
+          break
+        }
+      }
+      hOpen[yi * (nx - 1) + xi] = blocked ? 0 : 1
+    }
+  }
+  const vOpen = new Uint8Array(nx * (ny - 1))
+  for (let yi = 0; yi < ny - 1; yi += 1) {
+    const y1 = yValues[yi]
+    const y2 = yValues[yi + 1]
+    for (let xi = 0; xi < nx; xi += 1) {
+      const x = xValues[xi]
+      let blocked = false
+      for (const obstacle of obstacles) {
+        if (
+          x > obstacle.left &&
+          x < obstacle.right &&
+          y2 > obstacle.top &&
+          y1 < obstacle.bottom
+        ) {
+          blocked = true
+          break
+        }
+      }
+      vOpen[yi * nx + xi] = blocked ? 0 : 1
+    }
+  }
+
+  const stateCount = nx * ny * 4
+  const gScore = new Float64Array(stateCount)
+  gScore.fill(Number.POSITIVE_INFINITY)
+  const prevState = new Int32Array(stateCount)
+  prevState.fill(-1)
+  const touched: number[] = []
+
+  const layoutEdges: TopologyLayoutEdge[] = []
+  for (const item of routed) {
+    const ports = portsById.get(item.edge.id)
+    if (!ports) {
+      layoutEdges.push(fallback(item))
+      continue
+    }
+    const startXi = xIndex.get(roundKey(ports.startX))
+    const startYi = yIndex.get(roundKey(ports.startStubY))
+    const endXi = xIndex.get(roundKey(ports.endX))
+    const endYi = yIndex.get(roundKey(ports.endStubY))
+    if (
+      startXi === undefined ||
+      startYi === undefined ||
+      endXi === undefined ||
+      endYi === undefined
+    ) {
+      layoutEdges.push(fallback(item))
+      continue
+    }
+
+    const verticalDir = ports.downward ? DIR_DOWN : DIR_UP
+    const startNode = startYi * nx + startXi
+    const startState = startNode * 4 + verticalDir
+    touched.length = 0
+    gScore[startState] = 0
+    prevState[startState] = -1
+    touched.push(startState)
+
+    const heap: HeapEntry[] = []
+    const less = (left: HeapEntry, right: HeapEntry) =>
+      left.f < right.f || (left.f === right.f && left.state < right.state)
+    const heapPush = (entry: HeapEntry) => {
+      heap.push(entry)
+      let index = heap.length - 1
+      while (index > 0) {
+        const parent = Math.floor((index - 1) / 2)
+        if (!less(heap[index], heap[parent])) break
+        const temp = heap[parent]
+        heap[parent] = heap[index]
+        heap[index] = temp
+        index = parent
+      }
+    }
+    const heapPop = (): HeapEntry => {
+      const top = heap[0]
+      const last = heap.pop()!
+      if (heap.length > 0) {
+        heap[0] = last
+        let index = 0
+        for (;;) {
+          const left = index * 2 + 1
+          const right = left + 1
+          let smallest = index
+          if (left < heap.length && less(heap[left], heap[smallest])) {
+            smallest = left
+          }
+          if (right < heap.length && less(heap[right], heap[smallest])) {
+            smallest = right
+          }
+          if (smallest === index) break
+          const temp = heap[smallest]
+          heap[smallest] = heap[index]
+          heap[index] = temp
+          index = smallest
+        }
+      }
+      return top
+    }
+
+    const heuristic = (xi: number, yi: number) =>
+      Math.abs(xValues[xi] - ports.endX) +
+      Math.abs(yValues[yi] - ports.endStubY)
+    const goalNode = endYi * nx + endXi
+    let bestGoalCost = Number.POSITIVE_INFINITY
+    let bestGoalState = -1
+
+    heapPush({
+      f: heuristic(startXi, startYi),
+      g: 0,
+      state: startState,
+    })
+    while (heap.length > 0) {
+      const current = heapPop()
+      if (current.f >= bestGoalCost) break
+      if (current.g > gScore[current.state] + 1e-9) continue
+      const node = Math.floor(current.state / 4)
+      const dir = current.state % 4
+      const yi = Math.floor(node / nx)
+      const xi = node - yi * nx
+      if (node === goalNode) {
+        let terminal: number
+        if (dir === verticalDir) terminal = 0
+        else if (dir === DIR_OPPOSITE[verticalDir]) {
+          terminal = Number.POSITIVE_INFINITY
+        } else terminal = ROUTE_BEND_PENALTY
+        const total = current.g + terminal
+        if (total < bestGoalCost) {
+          bestGoalCost = total
+          bestGoalState = current.state
+        }
+        continue
+      }
+      for (let nextDir = 0; nextDir < 4; nextDir += 1) {
+        if (nextDir === DIR_OPPOSITE[dir]) continue
+        let nextXi = xi
+        let nextYi = yi
+        if (nextDir === DIR_UP) {
+          if (yi === 0 || vOpen[(yi - 1) * nx + xi] === 0) continue
+          nextYi = yi - 1
+        } else if (nextDir === DIR_DOWN) {
+          if (yi >= ny - 1 || vOpen[yi * nx + xi] === 0) continue
+          nextYi = yi + 1
+        } else if (nextDir === DIR_LEFT) {
+          if (xi === 0 || hOpen[yi * (nx - 1) + (xi - 1)] === 0) continue
+          nextXi = xi - 1
+        } else {
+          if (xi >= nx - 1 || hOpen[yi * (nx - 1) + xi] === 0) continue
+          nextXi = xi + 1
+        }
+        const step =
+          Math.abs(xValues[nextXi] - xValues[xi]) +
+          Math.abs(yValues[nextYi] - yValues[yi])
+        // 等长等折弯时优先在离开起点的通道里横移（贴着起点行分支），
+        // 而不是竖跑到对端再拐弯；权重极小，不改变避障/折弯优先的结论。
+        const horizontal = nextDir === DIR_LEFT || nextDir === DIR_RIGHT
+        const trackBias = horizontal
+          ? Math.abs(yValues[yi] - ports.startStubY) * step * 0.001
+          : 0
+        const nextG =
+          current.g +
+          step +
+          (nextDir === dir ? 0 : ROUTE_BEND_PENALTY) +
+          trackBias
+        const nextState = (nextYi * nx + nextXi) * 4 + nextDir
+        const oldG = gScore[nextState]
+        if (nextG + 1e-9 < oldG) {
+          if (oldG === Number.POSITIVE_INFINITY) touched.push(nextState)
+          gScore[nextState] = nextG
+          prevState[nextState] = current.state
+          heapPush({
+            f: nextG + heuristic(nextXi, nextYi),
+            g: nextG,
+            state: nextState,
+          })
+        }
+      }
+    }
+
+    let points: RoutePoint[] = []
+    if (bestGoalState >= 0) {
+      const routedPoints: RoutePoint[] = []
+      let cursor = bestGoalState
+      while (cursor !== -1) {
+        const node = Math.floor(cursor / 4)
+        const yi = Math.floor(node / nx)
+        const xi = node - yi * nx
+        routedPoints.push({ x: xValues[xi], y: yValues[yi] })
+        cursor = prevState[cursor]
+      }
+      routedPoints.reverse()
+      points = simplifyOrthogonal([
+        { x: ports.startX, y: ports.startY },
+        ...routedPoints,
+        { x: ports.endX, y: ports.endY },
+      ])
+    }
+    for (const state of touched) {
+      gScore[state] = Number.POSITIVE_INFINITY
+      prevState[state] = -1
+    }
+    if (points.length < 2) {
+      layoutEdges.push(fallback(item))
+      continue
+    }
+
+    const fanout = Math.max(
+      outgoing.get(item.edge.source)?.length ?? 1,
+      incoming.get(item.edge.target)?.length ?? 1,
+    )
+    layoutEdges.push({
+      id: item.edge.id,
+      kind: item.edge.kind,
+      source: item.edge.source,
+      target: item.edge.target,
+      path: polylinePath(points),
+      points,
+      startX: ports.startX,
+      startY: ports.startY,
+      endX: ports.endX,
+      endY: ports.endY,
+      channelY: channelYOf(points, ports.startY),
+      weight: Math.min(5, Math.max(1, fanout)),
+    })
+  }
+  return layoutEdges
+}
+
 function propertyText(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null
 }
@@ -545,13 +1032,16 @@ export function layoutTopology(
     tierOf.has(node.id) ? (tierOf.get(node.id) ?? TIER_OTHER) : 0,
   )
 
+  // maxWidth 是画布可用宽度（含左侧分层标签），列数按扣掉标签后的网格区算。
+  const usableGrid = Math.max(CARD_WIDTH, maxWidth - PAD_LEFT)
   const columns = Math.max(
     1,
-    Math.floor((maxWidth + COLUMN_GAP) / (CARD_WIDTH + COLUMN_GAP)),
+    Math.floor((usableGrid + COLUMN_GAP) / (CARD_WIDTH + COLUMN_GAP)),
   )
+  const PITCH = CARD_WIDTH + COLUMN_GAP
   // 统一网格：所有泳道共用同一套列坐标，竖井才能上下贯通。
-  const gridWidth = columns * (CARD_WIDTH + COLUMN_GAP) - COLUMN_GAP
-  const width = PAD_LEFT + Math.min(maxWidth, gridWidth)
+  const gridWidth = columns * PITCH - COLUMN_GAP
+  const width = PAD_LEFT + gridWidth
   // 每层按列数折成多行；层高由行数决定。
   // 服务层额外一条规则：**换分层就换行**，否则分层带会落在半行上、标签对不上。
   const laneSlots: Array<Array<{ row: number; column: number }>> = lanes.map(
@@ -597,16 +1087,27 @@ export function layoutTopology(
   let laneTop = 0
   lanes.forEach((lane, index) => {
     const laneHeight = laneHeights[index]
+    const slots = laneSlots[index]
+    // 每一行单独居中：偏移按列数算（列间距为单位），行内列号加上偏移后
+    // 仍落在统一网格上；出现半列偏移时，竖井选位会避让卡片。
+    const rowOffsets = new Map<number, number>()
+    const rowCounts = new Map<number, number>()
+    for (const slot of slots) {
+      rowCounts.set(slot.row, (rowCounts.get(slot.row) ?? 0) + 1)
+    }
+    for (const [row, count] of rowCounts) {
+      rowOffsets.set(row, (columns - count) / 2)
+    }
     lane.forEach((node, position) => {
-      const slot = laneSlots[index][position]
+      const slot = slots[position]
       const row = slot.row
-      const column = slot.column
+      const column = (rowOffsets.get(row) ?? 0) + slot.column
       const positionedNode: TopologyLayoutNode = {
         ...node,
         lane: index,
         row,
         column,
-        x: PAD_LEFT + column * (CARD_WIDTH + COLUMN_GAP),
+        x: Math.round(PAD_LEFT + column * PITCH),
         y: laneTop + row * (CARD_HEIGHT + ROW_GAP),
         width: CARD_WIDTH,
         height: CARD_HEIGHT,
@@ -657,174 +1158,16 @@ export function layoutTopology(
     })
   }
 
-  // 竖井：竖直段**只走列间空隙**，绝不能从卡片背后穿过。
-  // 同一根竖井里的同向竖段**合并成一条粗线**（线束）：支线只画到竖井为止。
-  const gutterXOf = (gapIndex: number) =>
-    round1(
-      PAD_LEFT +
-        gapIndex * (CARD_WIDTH + COLUMN_GAP) +
-        CARD_WIDTH +
-        COLUMN_GAP / 2,
-    )
-  const gutterOfEdge = new Map<string, number | null>()
-  for (const item of routed) {
-    if (columns < 2) {
-      gutterOfEdge.set(item.edge.id, null)
-      continue
-    }
-    // 同列的边也绕到旁边竖井：直下会穿过中间行的卡片。
-    const gapIndex =
-      item.target.column === item.source.column
-        ? item.source.column < columns - 1
-          ? item.source.column
-          : item.source.column - 1
-        : item.target.column < item.source.column
-          ? item.target.column
-          : item.target.column - 1
-    gutterOfEdge.set(item.edge.id, gapIndex)
-  }
-
-  type Geometry = {
-    edge: typeof routed[number]['edge']
-    startX: number
-    startY: number
-    endX: number
-    endY: number
-    channelY: number
-    entryY: number
-    gutter: number | null
-    gutterX: number | null
-    weight: number
-  }
-  const geometries: Geometry[] = routed.map(({ edge, source, target }) => {
-    const downward = target.lane > source.lane
-    const startX = startAnchors.get(edge.id) ?? source.x + source.width / 2
-    const startY = downward ? source.y + source.height : source.y
-    const endX = endAnchors.get(edge.id) ?? target.x + target.width / 2
-    const endY = downward ? target.y : target.y + target.height
-    const dirY = downward ? 1 : -1
-    // 横段只允许出现在两处空隙：离开起点行时的行间通道、进入对端层前的层间通道。
-    const channelY = round1(startY + dirY * 6)
-    const entryY = round1(endY - dirY * 8)
-    const gutter = gutterOfEdge.get(edge.id) ?? null
-    const fanout = Math.max(
-      outgoing.get(source.id)?.length ?? 1,
-      incoming.get(target.id)?.length ?? 1,
-    )
-    return {
-      edge,
-      startX,
-      startY,
-      endX,
-      endY,
-      channelY,
-      entryY,
-      gutter,
-      gutterX: gutter === null ? null : gutterXOf(gutter),
-      // 任一端是「中枢」（连得多）就压淡：信息量低的是这种边，不是孤立连接。
-      weight: Math.min(5, Math.max(1, fanout)),
-    }
-  })
-
-  const layoutEdges: TopologyLayoutEdge[] = []
-  for (const geometry of geometries) {
-    const base = {
-      id: geometry.edge.id,
-      kind: geometry.edge.kind,
-      source: geometry.edge.source,
-      target: geometry.edge.target,
-      startX: geometry.startX,
-      startY: geometry.startY,
-      endX: geometry.endX,
-      endY: geometry.endY,
-      channelY: geometry.channelY,
-      gutterX: geometry.gutterX,
-      gutter: geometry.gutter,
-      count: 1,
-      weight: geometry.weight,
-    }
-    if (geometry.gutterX === null) {
-      layoutEdges.push({
-        ...base,
-        path: polylinePath([
-          { x: geometry.startX, y: geometry.startY },
-          { x: geometry.startX, y: geometry.channelY },
-          { x: geometry.endX, y: geometry.channelY },
-          { x: geometry.endX, y: geometry.entryY },
-          { x: geometry.endX, y: geometry.endY },
-        ]),
-      })
-      continue
-    }
-    // 支线只画「起点 → 竖井」与「竖井 → 终点」：中间的竖段由总线承担。
-    const toGutter = polylinePath([
-      { x: geometry.startX, y: geometry.startY },
-      { x: geometry.startX, y: geometry.channelY },
-      { x: geometry.gutterX, y: geometry.channelY },
-    ])
-    const fromGutter = polylinePath([
-      { x: geometry.gutterX, y: geometry.entryY },
-      { x: geometry.endX, y: geometry.entryY },
-      { x: geometry.endX, y: geometry.endY },
-    ])
-    layoutEdges.push({ ...base, path: `${toGutter} ${fromGutter}` })
-  }
-
-  // 总线：每根竖井 × 每种层级对一条，但**按段变粗**：
-  // 从上往下扫，每条边在竖井上"进 / 出"各一次，每段的粗细 = 该段实际还有多少条线。
-  // 这样两端自然收细、中间最粗（线束该有的样子），而不是一根等宽胶囊。
-  const busGroups = new Map<string, typeof routed>()
-  for (const item of routed) {
-    const gutter = gutterOfEdge.get(item.edge.id)
-    if (gutter === null || gutter === undefined) continue
-    const pair = `${Math.min(item.source.lane, item.target.lane)}-${Math.max(item.source.lane, item.target.lane)}`
-    pushInto(busGroups, `${gutter}:${pair}`, item)
-  }
-  const geometryById = new Map(geometries.map((item) => [item.edge.id, item]))
-  busGroups.forEach((list, key) => {
-    const gutter = Number(key.split(':')[0])
-    const gutterX = gutterXOf(gutter)
-    // 同一层对的边 kind 相同；取第一条的 kind 作为颜色依据。
-    const kind = list[0]?.edge.kind ?? 'bus'
-    const markers: Array<{ y: number; delta: number }> = []
-    for (const item of list) {
-      const geometry = geometryById.get(item.edge.id)
-      if (!geometry) continue
-      const top = Math.min(geometry.channelY, geometry.entryY)
-      const bottom = Math.max(geometry.channelY, geometry.entryY)
-      markers.push({ y: top, delta: 1 }, { y: bottom, delta: -1 })
-    }
-    markers.sort((left, right) => left.y - right.y)
-    let active = 0
-    let previousY: number | null = null
-    let segment = 0
-    for (const marker of markers) {
-      if (previousY !== null && marker.y > previousY && active > 0) {
-        const width = Math.min(12, round1(1 + active * 0.35))
-        layoutEdges.push({
-          id: `bus:${key}:${segment}`,
-          kind,
-          bus: true,
-          source: '',
-          target: '',
-          path: `M ${gutterX} ${round1(previousY)} L ${gutterX} ${round1(marker.y)}`,
-          startX: gutterX,
-          startY: round1(previousY),
-          endX: gutterX,
-          endY: round1(marker.y),
-          channelY: round1(previousY),
-          gutterX,
-          gutter,
-          count: active,
-          width,
-          weight: 1,
-        })
-        segment += 1
-      }
-      active += marker.delta
-      previousY = marker.y
-    }
-  })
+  // 经典正交走线：把卡片外扩成障碍，在正交可见性网格上做带拐弯惩罚的 A*。
+  const layoutEdges = routeEdgesOrthogonal(
+    layoutNodes,
+    routed,
+    startAnchors,
+    endAnchors,
+    outgoing,
+    incoming,
+    width,
+  )
 
   // 服务分层带：服务层已经按 tier 连续排列，相邻同 tier 的卡片合成一带。
   const tierLabel = (tier: number) =>

@@ -3520,6 +3520,8 @@ a:focus-visible {
 
 .bu-topology__canvas {
   position: relative;
+  /* 画布比滚动区窄时居中（宽了则仍可横向滚动）。 */
+  margin: 0 auto;
 }
 
 /* 服务分层带：左侧标签 + 细分隔线，告诉读者这一横排是接入还是数据。 */
@@ -3680,10 +3682,12 @@ a:focus-visible {
   white-space: nowrap;
 }
 
-/* 独立结构页：画布吃满剩余高度，卡片里仍是固定上限。 */
+/* 独立结构页：整张图按自然长度铺开，由页面滚动。
+   固定高度会在笔记本屏上把网段 / 网域两层裁在滚动区下面；
+   卡片里（无 --page）仍保留 560px 上限。 */
 .bu-topology--page .bu-topology__scroll {
   min-height: 360px;
-  max-height: calc(100vh - 340px);
+  max-height: none;
 }
 
 /* 结构页头部的开关（只看业务服务）：跟按钮同高。 */
@@ -3974,6 +3978,8 @@ a:focus-visible {
 
 .bu-topology__canvas {
   position: relative;
+  /* 画布比滚动区窄时居中（宽了则仍可横向滚动）。 */
+  margin: 0 auto;
 }
 
 /* 服务分层带：左侧标签 + 细分隔线，告诉读者这一横排是接入还是数据。 */
@@ -4134,10 +4140,12 @@ a:focus-visible {
   white-space: nowrap;
 }
 
-/* 独立结构页：画布吃满剩余高度，卡片里仍是固定上限。 */
+/* 独立结构页：整张图按自然长度铺开，由页面滚动。
+   固定高度会在笔记本屏上把网段 / 网域两层裁在滚动区下面；
+   卡片里（无 --page）仍保留 560px 上限。 */
 .bu-topology--page .bu-topology__scroll {
   min-height: 360px;
-  max-height: calc(100vh - 340px);
+  max-height: none;
 }
 
 /* 结构页头部的开关（只看业务服务）：跟按钮同高。 */

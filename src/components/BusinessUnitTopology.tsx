@@ -42,24 +42,12 @@ export function BusinessUnitTopologyDiagram({
     if (!focusedId) return null
     const ids = new Set<string>([focusedId])
     for (const edge of layout.edges) {
-      if (edge.bus) continue
       if (edge.source === focusedId) ids.add(edge.target)
       if (edge.target === focusedId) ids.add(edge.source)
     }
     return ids
   }, [focusedId, layout.edges])
-  // 竖井总线没有端点：只要焦点节点的任一支线走这根竖井，整根总线就一起高亮。
-  const focusedGutters = useMemo(() => {
-    if (!focusedId) return null
-    const gutters = new Set<number>()
-    for (const edge of layout.edges) {
-      if (edge.bus || edge.gutter === null) continue
-      if (edge.source === focusedId || edge.target === focusedId) {
-        gutters.add(edge.gutter)
-      }
-    }
-    return gutters
-  }, [focusedId, layout.edges])
+
   // 自上而下：服务 → 主机 → 网段 → 网域。
   const counts = TOPOLOGY_LANES.map(
     (lane) => visible.nodes.filter((node) => node.kind === lane.kind).length,
@@ -110,15 +98,12 @@ export function BusinessUnitTopologyDiagram({
             {layout.edges.map((edge) => {
               const active =
                 focusedId !== null &&
-                (edge.bus
-                  ? edge.gutter !== null && focusedGutters?.has(edge.gutter) === true
-                  : edge.source === focusedId || edge.target === focusedId)
+                (edge.source === focusedId || edge.target === focusedId)
               return (
                 <path
                   key={edge.id}
                   d={edge.path}
-                  className={`bu-topology__edge bu-topology__edge--${edge.kind} bu-topology__edge--w${edge.weight}${edge.bus ? ' is-bus' : ''}${active ? ' is-active' : ''}`}
-                  style={edge.width === undefined ? undefined : { strokeWidth: edge.width }}
+                  className={`bu-topology__edge bu-topology__edge--${edge.kind} bu-topology__edge--w${edge.weight}${active ? ' is-active' : ''}`}
                 />
               )
             })}
