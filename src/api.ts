@@ -848,12 +848,16 @@ export interface NetworkDomainItem {
   segments: NetworkSegmentItem[]
 }
 
-export interface ElasticIpItem {
+export interface PublicIpItem {
   id: string
   externalRef: string
   address: string
   /** `bound` / `unbound` / `unknown`。 */
   status: string
+  /** `eip`（弹性公网 IP）/ `wan_ip`（普通公网 IP）/ `unknown`；null = 本帧未观测。 */
+  addressType: string | null
+  region: string | null
+  provider: string | null
   chargeType: string | null
   bandwidthMbps: number | null
   cloudAccount: string | null
@@ -876,12 +880,12 @@ export async function getNetworkDomains(
   return unwrapAtlas(body).networkDomains
 }
 
-/** 弹性公网 IP（含绑定目标）。默认隐藏云上已释放的。 */
-export async function getElasticIps(): Promise<ElasticIpItem[]> {
-  const body = await request<AtlasEnvelope<{ elasticIps: ElasticIpItem[] }>>(
-    '/api/atlas/elastic-ips?limit=500',
+/** 公网 IP（EIP + 普通公网 IP，靠 `addressType` 区分）。默认隐藏云上已释放的。 */
+export async function getPublicIps(): Promise<PublicIpItem[]> {
+  const body = await request<AtlasEnvelope<{ publicIps: PublicIpItem[] }>>(
+    '/api/atlas/public-ips?limit=500',
   )
-  return unwrapAtlas(body).elasticIps
+  return unwrapAtlas(body).publicIps
 }
 
 // ---------------------------------------------------------------------------

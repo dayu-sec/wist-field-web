@@ -7,12 +7,12 @@ import {
   ApiError,
   NETWORK_LAYERS,
   getAtlasHosts,
-  getElasticIps,
   getNetworkDomains,
   getNetworkDomainTopology,
+  getPublicIps,
   normalizeNetworkLayer,
   type AtlasHostItem,
-  type ElasticIpItem,
+  type PublicIpItem,
   type NetworkDomainItem,
   type NetworkLayer,
   type NetworkSegmentItem,
@@ -63,17 +63,28 @@ const TARGET_KINDS: Record<string, string> = {
  * `unknown`（云侧状态没归一出来）不算 —— 闲置是要花钱的结论，猜错会让人去删一个
  * 还在用的地址。列表里仍显示它，只是不给黄标。
  */
-function isIdle(ip: ElasticIpItem): boolean {
+function isIdle(ip: PublicIpItem): boolean {
   return ip.status === 'unbound'
 }
 
-function statusTone(ip: ElasticIpItem): BadgeTone {
+function statusTone(ip: PublicIpItem): BadgeTone {
   if (isIdle(ip)) return 'amber'
   if (ip.status === 'bound') return 'green'
   return 'gray'
 }
 
-function statusLabel(ip: ElasticIpItem): string {
+function addressTypeLabel(ip: PublicIpItem): string {
+  switch (ip.addressType) {
+    case 'eip':
+      return '弹性公网 IP'
+    case 'wan_ip':
+      return '普通公网 IP'
+    default:
+      return '—'
+  }
+}
+
+function statusLabel(ip: PublicIpItem): string {
   switch (ip.status) {
     case 'bound':
       return '已绑定'
@@ -84,12 +95,12 @@ function statusLabel(ip: ElasticIpItem): string {
   }
 }
 
-function targetKindLabel(ip: ElasticIpItem): string | null {
+function targetKindLabel(ip: PublicIpItem): string | null {
   if (!ip.boundTargetKind) return null
   return TARGET_KINDS[ip.boundTargetKind] ?? ip.boundTargetKind
 }
 
-function bindingText(ip: ElasticIpItem): string {
+function bindingText(ip: PublicIpItem): string {
   const kind = targetKindLabel(ip)
   const target = ip.boundExternalTargetRef
   if (!kind && !target) return '未绑定'
@@ -230,7 +241,7 @@ export function NetworkPage({
   const [domainsLayer, setDomainsLayer] = useState<NetworkLayer>(normalizeNetworkLayer(layerParam))
   // `load` 的序号：快速连续切层时，先发的请求可能后回；只让最新一次写列表。
   const loadSeqRef = useRef(0)
-  const [ips, setIps] = useState<ElasticIpItem[] | null>(null)
+  const [ips, setIps] = useState<PublicIpItem[] | null>(null)
   const [hosts, setHosts] = useState<AtlasHostItem[] | null>(null)
   // 层是**路由状态**：刷新 / 分享都能回到同一层。
   const layer = normalizeNetworkLayer(layerParam)
@@ -353,7 +364,7 @@ export function NetworkPage({
       // 三个接口互不依赖：一个失败不该把另外两个也清空。
       const [domainResult, ipResult, hostResult] = await Promise.allSettled([
         getNetworkDomains(layer),
-        getElasticIps(),
+        getPublicIps(),
         getAtlasHosts(),
       ])
       const latest = seq === loadSeqRef.current
@@ -903,8 +914,8 @@ export function NetworkPage({
 
             {active === 'ips' ? (
               <Card
-                title="弹性公网 IP"
-                subtitle="闲置的排最前：云上释放之前它每小时都在计费。绑在主机上的地址就是这台机对外的入口。"
+                title="公网 IP"
+                subtitle="包含弹性公网 IP 与普通公网 IP（靠类型列区分）。闲置的排最前：云上释放之前它每小时都在计费。绑在主机上的地址就是这台机对外的入口。"
               >
                 <IpTable ips={ips} loading={loading} onOpenTopology={onOpenTopology} />
               </Card>
@@ -1065,7 +1076,7 @@ function IpTable({
   emptyTitle = '还没有采集到公网 IP',
   emptyHint = '确认云账号采集覆盖了 EIP 类型。',
 }: {
-  ips: ElasticIpItem[] | null
+  ips: PublicIpItem[] | null
   loading: boolean
   onOpenTopology: (target: { networkId?: string; hostId?: string }) => void
   emptyTitle?: string
@@ -1080,6 +1091,7 @@ function IpTable({
         <thead>
           <tr>
             <th>地址</th>
+            <th>类型</th>
             <th>状态</th>
             <th>绑定目标</th>
             <th>计费 / 带宽</th>
@@ -1095,6 +1107,7 @@ function IpTable({
                 <td>
                   <Mono>{ip.address}</Mono>
                 </td>
+                <td>{addressTypeLabel(ip)}</td>
                 <td>
                   <Badge tone={statusTone(ip)}>{statusLabel(ip)}</Badge>
                 </td>

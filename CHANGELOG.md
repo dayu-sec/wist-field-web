@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## 0.14.0 · 2026-12-15
+
+- **公网 IP 列表改接 `/api/atlas/public-ips`**：同时展示弹性公网 IP 与普通公网 IP（WanIP），
+  公网 IP 表新增「类型」列区分两者；卡标题改为「公网 IP」。
+- 适配 atlas 0.13.0：`/api/elastic-ips` 已正名为 `/api/public-ips`，响应键改为 `publicIps`。
+
 ## 0.13.1 · 2026-12-14
 
 - **业务单元结构图改为正交 A* 走线**：Sugiyama 分层后，在卡片边界与行间空隙构成的
