@@ -4208,6 +4208,61 @@ a:focus-visible {
   border-top: 1px solid var(--border);
 }
 
+/* VPC 图下方：无法归属到具体 VPC 的公网入口，按类别对账（不往图里编造归属）。 */
+.off-graph-ips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 12px;
+}
+
+.off-graph-ips__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.off-graph-ips__title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.off-graph-ips__head .button {
+  margin-left: auto;
+}
+
+.off-graph-ips__group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.off-graph-ips__kind {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.off-graph-ips__items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.off-graph-ips__item {
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text-2);
+}
+
 /* 调用基地址只展示不修改：它是服务端快照，页面不制造第二份地址。 */
 .api-check__base {
   display: block;

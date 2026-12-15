@@ -8,7 +8,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { allViewDomains, compareDomains, domainHosts, mergeDomainGraphs } from './netTopologyGraph.ts'
+import {
+  allViewDomains,
+  compareDomains,
+  domainHosts,
+  mergeDomainGraphs,
+  offGraphPublicIps,
+} from './netTopologyGraph.ts'
 
 /** 最小的域形状：只填被这些函数读到的字段。 */
 let seq = 0
@@ -90,4 +96,109 @@ test('合并多张单 VPC 图：节点/边按 id 去重，主机数相加', () =
   assert.equal(merged.edges.length, 2, '两条关联都要留下（同一个 host 的两张网卡）')
   assert.equal(merged.metadata.hostCount, 3, '各域的不同主机数相加')
   assert.equal(merged.metadata.processCount, 0)
+})
+
+test('图外公网 IP：主机入口不进汇总，NAT / 未绑定 / 未解析主机分组列出', () => {
+  const ip = (overrides) => ({
+    id: overrides.id,
+    externalRef: overrides.id,
+    address: overrides.address,
+    status: 'bound',
+    addressType: 'eip',
+    region: null,
+    provider: null,
+    chargeType: null,
+    bandwidthMbps: null,
+    cloudAccount: null,
+    boundTargetKind: null,
+    boundHostId: null,
+    boundExternalTargetRef: null,
+    boundSince: null,
+    lastInventoryAt: '2026-01-01T00:00:00Z',
+    stale: false,
+    staleAt: null,
+    ...overrides,
+  })
+  const groups = offGraphPublicIps([
+    // 主机绑定的 EIP / WanIP：已经画在主机卡上，不进图外汇总。
+    ip({ id: 'eip-host', address: '119.91.95.114', boundTargetKind: 'host', boundHostId: 'h-1' }),
+    ip({ id: 'wan-host', address: '198.51.100.20', addressType: 'wan_ip', boundTargetKind: 'host' }),
+    // NAT 网关绑定的两个 EIP。
+    ip({ id: 'eip-nat-1', address: '106.55.21.175', boundTargetKind: 'nat_gateway', boundExternalTargetRef: 'nat-1' }),
+    ip({ id: 'eip-nat-2', address: '1.14.157.44', boundTargetKind: 'nat_gateway', boundExternalTargetRef: 'nat-2' }),
+    // 绑定了主机但主机没入库：图里确实没有可挂的节点。
+    ip({ id: 'eip-missing-host', address: '203.0.113.30', boundTargetKind: 'host' }),
+    // 未绑定。
+    ip({ id: 'eip-idle', address: '203.0.113.40', status: 'unbound' }),
+    // 负载均衡。
+    ip({ id: 'eip-clb', address: '203.0.113.50', boundTargetKind: 'load_balancer', boundExternalTargetRef: 'lb-1' }),
+  ])
+
+  assert.deepEqual(
+    groups.map((group) => [group.key, group.label, group.ips.map((item) => item.address)]),
+    [
+      ['nat_gateway', 'NAT 网关', ['1.14.157.44', '106.55.21.175']],
+      ['load_balancer', '负载均衡', ['203.0.113.50']],
+      ['unresolved_host', '主机未入库', ['203.0.113.30']],
+      ['unbound', '未绑定', ['203.0.113.40']],
+    ],
+  )
+})
+
+test('图外公网 IP：全是主机入口时没有汇总', () => {
+  const groups = offGraphPublicIps([
+    {
+      id: 'eip-host',
+      externalRef: 'eip-host',
+      address: '119.91.95.114',
+      status: 'bound',
+      addressType: 'eip',
+      region: null,
+      provider: null,
+      chargeType: null,
+      bandwidthMbps: null,
+      cloudAccount: null,
+      boundTargetKind: 'host',
+      boundHostId: 'h-1',
+      boundExternalTargetRef: 'ins-1',
+      boundSince: null,
+      lastInventoryAt: '2026-01-01T00:00:00Z',
+      stale: false,
+      staleAt: null,
+    },
+  ])
+  assert.deepEqual(groups, [])
+})
+
+test('图外公网 IP：未知目标与未知状态归为同一组，未识别的 target kind 单独列出', () => {
+  const base = {
+    externalRef: null,
+    addressType: 'eip',
+    region: null,
+    provider: null,
+    chargeType: null,
+    bandwidthMbps: null,
+    cloudAccount: null,
+    boundHostId: null,
+    boundExternalTargetRef: null,
+    boundSince: null,
+    lastInventoryAt: '2026-01-01T00:00:00Z',
+    stale: false,
+    staleAt: null,
+  }
+  const groups = offGraphPublicIps([
+    { ...base, id: 'a', externalRef: 'a', address: '203.0.113.10', status: 'bound', boundTargetKind: 'unknown' },
+    { ...base, id: 'b', externalRef: 'b', address: '203.0.113.11', status: 'unknown', boundTargetKind: null },
+    { ...base, id: 'c', externalRef: 'c', address: '203.0.113.12', status: 'bound', boundTargetKind: 'custom_gateway' },
+    // 大小写归一：cvm 也算主机目标；WanIP 即使没 boundHostId 也不进图外。
+    { ...base, id: 'd', externalRef: 'd', address: '198.51.100.20', status: 'bound', addressType: 'wan_ip', boundTargetKind: 'cvm' },
+  ])
+
+  assert.deepEqual(
+    groups.map((group) => [group.key, group.label, group.ips.map((item) => item.address)]),
+    [
+      ['unknown', '绑定目标未知', ['203.0.113.10', '203.0.113.11']],
+      ['other:custom_gateway', '其他目标（custom_gateway）', ['203.0.113.12']],
+    ],
+  )
 })

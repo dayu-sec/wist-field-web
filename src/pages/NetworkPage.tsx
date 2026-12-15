@@ -25,6 +25,7 @@ import {
   domainHosts,
   isUsedDomain,
   mergeDomainGraphs,
+  offGraphPublicIps,
 } from '../netTopologyGraph'
 import {
   Badge,
@@ -54,7 +55,9 @@ const TARGET_KINDS: Record<string, string> = {
   host: '主机',
   cvm: '主机',
   nat_gateway: 'NAT 网关',
+  load_balancer: '负载均衡',
   clb: '负载均衡',
+  unknown: '未知目标',
 }
 
 /**
@@ -105,6 +108,52 @@ function bindingText(ip: PublicIpItem): string {
   const target = ip.boundExternalTargetRef
   if (!kind && !target) return '未绑定'
   return [kind, target].filter(Boolean).join(' · ')
+}
+
+/**
+ * 图外公网入口：VPC 图画的是「VPC → 子网 → 主机入口」，绑定在 NAT 网关 / 负载均衡
+ * 或尚未绑定的地址没有可落脚的 VPC 归属（NAT 网关本身还没被 atlas 采集），列在图下方
+ * 让总数能和「公网 IP」台账对上。
+ */
+function OffGraphPublicIps({
+  ips,
+  onOpenIps,
+}: {
+  ips: PublicIpItem[]
+  onOpenIps: () => void
+}) {
+  const groups = offGraphPublicIps(ips)
+  if (groups.length === 0) return null
+  const total = groups.reduce((sum, group) => sum + group.ips.length, 0)
+  return (
+    <div className="off-graph-ips">
+      <div className="off-graph-ips__head">
+        <span className="off-graph-ips__title">图外公网入口：{total} 个</span>
+        <span className="muted">
+          绑定在 NAT 网关 / 负载均衡或尚未绑定的地址无法归属到具体 VPC，未画进图内
+        </span>
+        <button type="button" className="button button--ghost button--sm" onClick={onOpenIps}>
+          查看公网 IP 台账
+        </button>
+      </div>
+      {groups.map((group) => (
+        <div key={group.key} className="off-graph-ips__group">
+          <span className="off-graph-ips__kind">
+            {group.label} · {group.ips.length}
+          </span>
+          <span className="off-graph-ips__items">
+            {group.ips.map((ip) => (
+              <span key={ip.id} className="off-graph-ips__item" title={bindingText(ip)}>
+                <span className="mono">{ip.address}</span>
+                {' → '}
+                {ip.boundExternalTargetRef ?? bindingText(ip)}
+              </span>
+            ))}
+          </span>
+        </div>
+      ))}
+    </div>
+  )
 }
 
 function accountShort(account: string | null): string {
@@ -799,25 +848,33 @@ export function NetworkPage({
                       />
                     ) : null}
                     {graph && graph.nodes.length > 0 ? (
-                      // 只给最小高度、不锁死高度：多 VPC 全视角下内容可能高于一屏，
-                      // 让页面自然撑开滚动，避免图被内部滚动区裁掉下半部分。
-                      <div
-                        style={{
-                          minHeight: 'max(520px, calc(100vh - 360px))',
-                          display: 'flex',
-                        }}
-                      >
-                        <NetworkDomainDiagram
-                          graph={graph}
-                          theme={theme}
-                          selectedNodeId={graphSelectedNodeId}
-                          onSelectNode={setGraphSelectedNodeId}
-                          onOpenHost={(hostObjectId) => onOpenTopology({ hostId: hostObjectId })}
-                          onOpenNetwork={(segmentObjectId) =>
-                            onOpenTopology({ networkId: segmentObjectId })
-                          }
+                      <>
+                        {/* 只给最小高度、不锁死高度：多 VPC 全视角下内容可能高于一屏，
+                            让页面自然撑开滚动，避免图被内部滚动区裁掉下半部分。 */}
+                        <div
+                          style={{
+                            minHeight: 'max(520px, calc(100vh - 360px))',
+                            display: 'flex',
+                          }}
+                        >
+                          <NetworkDomainDiagram
+                            graph={graph}
+                            theme={theme}
+                            selectedNodeId={graphSelectedNodeId}
+                            onSelectNode={setGraphSelectedNodeId}
+                            onOpenHost={(hostObjectId) =>
+                              onOpenTopology({ hostId: hostObjectId })
+                            }
+                            onOpenNetwork={(segmentObjectId) =>
+                              onOpenTopology({ networkId: segmentObjectId })
+                            }
+                          />
+                        </div>
+                        <OffGraphPublicIps
+                          ips={ips ?? []}
+                          onOpenIps={() => onSection('ips')}
                         />
-                      </div>
+                      </>
                     ) : null}
                   </>
                 )}

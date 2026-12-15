@@ -3,7 +3,7 @@ import type {
   HostProcessTopologyGraph,
   HostProcessTopologyNode,
 } from '@dayu-sec/wist-atlas-graph'
-import type { NetworkDomainItem } from './api'
+import type { NetworkDomainItem, PublicIpItem } from './api'
 
 /**
  * 网络域（VPC / 兜底域）的纯函数。
@@ -59,4 +59,70 @@ export function mergeDomainGraphs(graphs: HostProcessTopologyGraph[]): HostProce
     edges: [...edges.values()],
     metadata: { queryTime: new Date().toISOString(), hostCount, processCount: 0 },
   }
+}
+
+/** 一组「没有画进 VPC 图」的公网 IP。 */
+export type OffGraphPublicIpGroup = {
+  key: string
+  label: string
+  ips: PublicIpItem[]
+}
+
+const HOST_TARGET_KINDS = new Set(['host', 'cvm'])
+const GROUP_ORDER = ['nat_gateway', 'load_balancer', 'unresolved_host', 'unbound', 'unknown']
+
+/**
+ * 归集不进 VPC 图的公网入口。
+ *
+ * VPC 图画的是「VPC → 子网 → 主机入口」：主机上的 WanIP 与主机绑定的 EIP 画在主机卡上；
+ * 绑定在 NAT 网关 / 负载均衡（atlas 还没采集它们的 VPC 归属）、主机未入库、以及未绑定的
+ * 地址在图里没有可落脚的位置，这里按类别列出来，让用户能把总数和公网 IP 台账对上。
+ */
+export function offGraphPublicIps(ips: PublicIpItem[]): OffGraphPublicIpGroup[] {
+  const groups = new Map<string, OffGraphPublicIpGroup>()
+  for (const ip of ips) {
+    const kind = ip.boundTargetKind
+    let key: string
+    let label: string
+    if (kind && HOST_TARGET_KINDS.has(kind)) {
+      // WanIP 即使在 EIP 台账里解析不到 host_id，也会随主机 cloud.publicIps 画在主机卡上。
+      if (ip.addressType === 'wan_ip' || ip.boundHostId) continue
+      key = 'unresolved_host'
+      label = '主机未入库'
+    } else if (kind === 'nat_gateway') {
+      key = 'nat_gateway'
+      label = 'NAT 网关'
+    } else if (kind === 'load_balancer' || kind === 'clb') {
+      key = 'load_balancer'
+      label = '负载均衡'
+    } else if (kind === 'unknown') {
+      key = 'unknown'
+      label = '绑定目标未知'
+    } else if (kind) {
+      key = `other:${kind}`
+      label = `其他目标（${kind}）`
+    } else if (ip.status === 'unbound') {
+      key = 'unbound'
+      label = '未绑定'
+    } else {
+      key = 'unknown'
+      label = '绑定目标未知'
+    }
+    const group = groups.get(key) ?? { key, label, ips: [] }
+    group.ips.push(ip)
+    groups.set(key, group)
+  }
+  const rank = (key: string) => {
+    const index = GROUP_ORDER.indexOf(key)
+    return index < 0 ? GROUP_ORDER.length : index
+  }
+  return [...groups.values()]
+    .sort(
+      (left, right) =>
+        rank(left.key) - rank(right.key) || left.label.localeCompare(right.label),
+    )
+    .map((group) => ({
+      ...group,
+      ips: [...group.ips].sort((left, right) => left.address.localeCompare(right.address)),
+    }))
 }
