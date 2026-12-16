@@ -100,4 +100,4 @@ docker build -t wist-field-web:dev .
 ```
 
 镜像契约与同级前端一致：`ARG APP_VERSION` → `VITE_APP_VERSION`（页面左下角版本号）。
-发版 `v*.*.*` 由 `.github/workflows/release.yml` 推 ghcr + TCR。
+发版 `v*.*.*` 由 `.github/workflows/release.yml` 推 ghcr。

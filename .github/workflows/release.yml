@@ -41,9 +41,7 @@ jobs:
   #   之前用 `platforms: linux/amd64,linux/arm64` 一次构建时，arm64 那一段在 amd64 runner
   #   上模拟执行，镜像里的 `npm ci` 要跑二十多分钟。改原生后每个架构各跑一次本机构建。
   #
-  #   **本工作流只推 ghcr**：TCR 在腾讯云，从 GitHub runner 上传经常要 8~10 分钟，
-  #   把它留在这里会把「tag → 可用镜像」拖长一个数量级。TCR 同步在 `release-tcr.yml`
-  #   里独立跑（同一个 tag 触发，单独一个 run，失败可以单独重跑，不阻塞发版）。
+  #   本工作流只推 ghcr。
   docker-amd64:
     name: Docker image (linux/amd64)
     needs: [verify]
@@ -207,6 +205,5 @@ jobs:
           done <<< "$TAGS"
 
 # 本工作流只出 ghcr 镜像（约 2 分钟）。
-# TCR 是可选镜像源（国内站点用），由 `release-tcr.yml` 在同一 tag 上独立跑。
 # 构建契约由仓库根 Dockerfile 满足：ARG APP_VERSION → ENV VITE_APP_VERSION；
 # 本仓交付物就是镜像，因此没有单独的 GitHub Release job（与 wist-center-web 一致）。
