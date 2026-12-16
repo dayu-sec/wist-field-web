@@ -14,7 +14,7 @@ export function PageShell({
   children,
 }: {
   title: string
-  summary: ReactNode
+  summary?: ReactNode
   actions?: ReactNode
   /** 正文要铺满剩余高度（画布类页面）：去掉底部留白与 header 之下的间距。 */
   flush?: boolean
@@ -26,7 +26,7 @@ export function PageShell({
         <div className="page-header__row">
           <div>
             <h1 className="page-title">{title}</h1>
-            <p className="page-summary">{summary}</p>
+            {summary ? <p className="page-summary">{summary}</p> : null}
           </div>
           {actions ? <div className="page-actions">{actions}</div> : null}
         </div>

@@ -430,6 +430,10 @@ export interface FlowQuery {
   direction?: '' | 'in' | 'out'
   /** `1` / `6` / `17` / `58`。 */
   protocol?: string
+  /** 端口：源或宿任一侧命中。 */
+  port?: string
+  /** 对端端口：出站看 dstport、入站看 srcport（边下钻用）。 */
+  peerPort?: string
   /** 逗号分隔的排除地址：源或宿命中任一地址的行不返回。 */
   exclude?: string
   /** 字节下限：只返回 `bytes` **严格大于**该值的行。 */
@@ -447,6 +451,8 @@ function flowParams(query: FlowQuery): string {
   if (query.peer) params.set('peer', query.peer)
   if (query.direction) params.set('direction', query.direction)
   if (query.protocol) params.set('protocol', query.protocol)
+  if (query.port) params.set('port', query.port)
+  if (query.peerPort) params.set('peer_port', query.peerPort)
   if (query.exclude) params.set('exclude', query.exclude)
   if (query.bytesGt !== undefined) params.set('bytes_gt', String(query.bytesGt))
   if (query.since) params.set('since', query.since)
@@ -472,6 +478,96 @@ export function listFlowPeers(query: {
   if (query.since) params.set('since', query.since)
   if (query.until) params.set('until', query.until)
   return request<{ hosts: FlowPeerRow[] }>(`/api/flows/peers?${params.toString()}`)
+}
+
+/** 拓扑聚合的一条边：主机 ↔ 对端（协议 + 对端端口）。`in`/`out` 相对被观测网卡。 */
+export interface FlowEdgeRow {
+  host_id: string
+  host_name: string | null
+  peer_addr: string
+  protocol: string
+  /** 对端端口：出站看 dstport、入站看 srcport；ICMP 固定 `0`。 */
+  peer_port: string
+  bytes_in: number
+  bytes_out: number
+  packets_in: number
+  packets_out: number
+  windows_in: number
+  windows_out: number
+  first_seen: string
+  last_seen: string
+  /** v2 预留；v1 恒为 `unknown`。 */
+  initiator?: 'local' | 'remote' | 'unknown'
+}
+
+export interface FlowBucketRow {
+  start: string
+  bytes_in: number
+  bytes_out: number
+  packets_in: number
+  packets_out: number
+  windows: number
+  peers: number
+}
+
+export interface FlowCoverage {
+  truncated_windows: number
+  partial_windows: number
+}
+
+export interface FlowAggregatePage {
+  plane: string
+  /** 满足筛选的分组总数（阈值与 Top-N 之前）。 */
+  total_edges: number
+  /** 因 `min_bytes` 被隐藏的边数。 */
+  hidden_edges: number
+  /** 达到阈值的边超过 limit（只返回了前 limit 条）。 */
+  truncated: boolean
+  edges: FlowEdgeRow[]
+  buckets: FlowBucketRow[]
+  coverage: FlowCoverage
+}
+
+export interface FlowAggregateQuery {
+  /** 必须指定单个平面：`all` 会把两族字节加在一起，服务端会拒。 */
+  plane?: FlowPlane
+  hostId?: string
+  peer?: string
+  direction?: '' | 'in' | 'out'
+  protocol?: string
+  /** 端口：源或宿任一侧命中。 */
+  port?: string
+  /** 对端端口：出站看 dstport、入站看 srcport。 */
+  peerPort?: string
+  /** 逗号分隔的排除地址。 */
+  exclude?: string
+  /** 边总字节（in+out）下限；低于它的边只计入 hidden_edges。 */
+  minBytes?: number
+  since?: string
+  until?: string
+  limit?: number
+  /** 时间桶宽度（秒），60..86400，桶数上限 1000。 */
+  bucketSeconds?: number
+}
+
+/** 流量拓扑聚合（服务端 Top-N 边 + 时间桶）。 */
+export function getFlowAggregate(query: FlowAggregateQuery = {}): Promise<FlowAggregatePage> {
+  const params = new URLSearchParams()
+  if (query.plane) params.set('plane', query.plane)
+  if (query.hostId) params.set('host_id', query.hostId)
+  if (query.peer) params.set('peer', query.peer)
+  if (query.direction) params.set('direction', query.direction)
+  if (query.protocol) params.set('protocol', query.protocol)
+  if (query.port) params.set('port', query.port)
+  if (query.peerPort) params.set('peer_port', query.peerPort)
+  if (query.exclude) params.set('exclude', query.exclude)
+  if (query.minBytes !== undefined) params.set('min_bytes', String(query.minBytes))
+  if (query.since) params.set('since', query.since)
+  if (query.until) params.set('until', query.until)
+  if (query.limit) params.set('limit', String(query.limit))
+  if (query.bucketSeconds) params.set('bucket_seconds', String(query.bucketSeconds))
+  const search = params.toString()
+  return request<FlowAggregatePage>(`/api/flows/aggregate${search ? `?${search}` : ''}`)
 }
 
 export interface IntegrationInfo {

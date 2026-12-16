@@ -15,6 +15,7 @@ import { clearTenant, getTenant } from './tenant'
 import { EvidenceDetailPage } from './pages/EvidenceDetailPage'
 import { EvidencePage } from './pages/EvidencePage'
 import { FlowsPage } from './pages/FlowsPage'
+import { FlowTopologyPage } from './pages/FlowTopologyPage'
 import { LiveFlowsPage } from './pages/LiveFlowsPage'
 import { HealthPage } from './pages/HealthPage'
 import { OverviewPage } from './pages/Overview'
@@ -42,6 +43,7 @@ const TABS: Tab[] = [
   'network',
   'software',
   'flows',
+  'flow-topology',
   'live',
   'metrics',
   'health',
@@ -387,6 +389,16 @@ export default function App() {
       {route.tab === 'metrics' ? <MetricsPage /> : null}
 
       {route.tab === 'flows' ? <FlowsPage /> : null}
+
+      {route.tab === 'flow-topology' ? (
+        <FlowTopologyPage
+          query={route.query}
+          onQuery={(params) => {
+            const suffix = params.toString()
+            navigate(suffix ? `/flow-topology?${suffix}` : '/flow-topology')
+          }}
+        />
+      ) : null}
 
       {route.tab === 'live' ? <LiveFlowsPage /> : null}
 

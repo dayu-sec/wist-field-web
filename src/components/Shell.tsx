@@ -13,6 +13,7 @@ export type Tab =
   | 'network'
   | 'software'
   | 'flows'
+  | 'flow-topology'
   | 'live'
   | 'metrics'
   | 'health'
@@ -43,6 +44,7 @@ const TAB_LABELS: Record<Tab, string> = {
   network: '网络资产',
   software: '软件资产',
   flows: '主机流量',
+  'flow-topology': '流量拓扑',
   live: '实时流量',
   metrics: '运行指标',
   health: '接口可用性',
@@ -66,6 +68,7 @@ const NAV_MAIN: { tab: Tab; icon: ReactNode }[] = [
   { tab: 'network', icon: <IconNetwork /> },
   { tab: 'software', icon: <IconSoftware /> },
   { tab: 'flows', icon: <IconFlows /> },
+  { tab: 'flow-topology', icon: <IconFlowTopology /> },
   { tab: 'live', icon: <IconLive /> },
   { tab: 'metrics', icon: <IconMetrics /> },
 ]
@@ -190,6 +193,18 @@ function IconFlows() {
     <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
       <path d="M2 4.4h8.2M8.4 2.6l1.8 1.8-1.8 1.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
       <path d="M14 11.6H5.8M7.6 9.8 5.8 11.6l1.8 1.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+/** 流量拓扑：主机与对端节点用边连起来。 */
+function IconFlowTopology() {
+  return (
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+      <circle cx="3" cy="8" r="1.7" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="12.6" cy="3.6" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="12.6" cy="12.4" r="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <path d="m4.5 7.2 6.6-2.8M4.5 8.8l6.6 2.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
   )
 }
