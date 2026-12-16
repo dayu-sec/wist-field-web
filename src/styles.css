@@ -2206,16 +2206,23 @@ a:focus-visible {
   padding: 12px 24px 16px;
 }
 
-/* 主机选择器 + 刷新：浮在画布右上角，不占一行。 */
-.topology-actions {
-  position: absolute;
-  top: 12px;
-  right: 24px;
-  z-index: 20;
+/* 顶部一行：左侧退役提示（有才占位），右侧主机选择器 / 刷新 / 服务切换。
+   不要再用绝对定位浮在画布上：退役提示出现时会和工具条叠在一起。 */
+.topology-topbar {
   display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.topology-actions {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
-  transition: right 0.2s ease;
+  flex-shrink: 0;
 }
 
 /* 宿主给 `select` 的基线是 `width: 100%`（表单控件铺满列），这里只需要它按内容宽。 */
@@ -3272,12 +3279,13 @@ a:focus-visible {
   color: var(--crit);
 }
 
-/* 拓扑页的「待退役」入口条：只在有候选时占一行，不挤压画布。 */
+/* 拓扑页的「待退役」入口条：与工具条同处顶部一行，不挤压画布。 */
 .retire-hint {
   display: flex;
+  flex: 1;
+  min-width: 0;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 14px 0;
 }
 
 .retire-hint__banner {

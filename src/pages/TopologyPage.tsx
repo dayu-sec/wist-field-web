@@ -57,7 +57,7 @@ export function TopologyPage({
 
   // 下钻到网段 / 服务视图时，这台选择器无处可去（它只能选主机）：置灰并说明怎么退。
   const lastLevel = view.path[view.path.length - 1]
-  const hostPickerLocked = Boolean(lastLevel && lastLevel.kind !== 'host')
+  const hostPickerLocked = Boolean(lastLevel && lastLevel.kind !== 'host' && lastLevel.kind !== 'host-services')
 
   // 带参进来就定位一次：之后用户自己在画布里点来点去，不该被 query 拽回去。
   const applied = useRef(false)
@@ -76,7 +76,9 @@ export function TopologyPage({
     // 不再用 PageShell：顶栏面包屑已经写着「计算区 / 资产拓扑」，标题再来一遍是重复，
     // 而且那两行要吃掉一百 px 高度 —— 画布页面把这块全让给图。
     <div className="topology-page">
-      <div className="topology-actions">
+      <div className="topology-topbar">
+        <RetireHint onOpen={onOpenRetirement} />
+        <div className="topology-actions">
         <select
           value={view.hostId}
           onChange={(event) => view.setHostId(event.target.value)}
@@ -100,15 +102,13 @@ export function TopologyPage({
         <button
           type="button"
           className="button button--ghost button--sm"
-          onClick={view.refresh}
+          onClick={() => view.refresh()}
           disabled={view.loading}
         >
           {view.loading ? '同步中…' : '刷新'}
         </button>
+        </div>
       </div>
-
-      {/* 「既不在 agent 上报、也不在云资产」的主机：这里只给一个入口，列表在独立页。 */}
-      <RetireHint onOpen={onOpenRetirement} />
 
       {/* 画布要铺满剩下的高度，所以由 `.topology-page` 把 header 之外的空间全给它。 */}
       <div className="topology-stage">
