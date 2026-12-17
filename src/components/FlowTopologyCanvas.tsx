@@ -58,8 +58,41 @@ function roundedPath(points: { x: number; y: number }[], radius = 8): string {
 function nodeTitle(node: HostFlowNode): string {
   const parts = [node.label]
   if (node.sublabel) parts.push(node.sublabel)
-  if (node.ips && node.ips.length > 0) parts.push(node.ips.join(', '))
+  // 单 IP 对端的 label 就是地址，别再重复列一遍；折叠 / 其他节点才列出地址。
+  const extraIps = (node.ips ?? []).filter((ip) => ip !== node.label)
+  if (extraIps.length > 0) parts.push(extraIps.join(', '))
   parts.push(`out ${formatBytes(node.bytesOut)} / in ${formatBytes(node.bytesIn)}`)
+  return parts.join('\n')
+}
+
+/** 一条视觉边可能聚合了同一对端的多个协议 / 端口；悬停时列出明细。 */
+function edgeTitle(data: HostFlowEdge): string {
+  const single = data.rawEdges.length <= 1
+  const parts = [
+    `${data.hostId} ↔ ${data.peerKey}`,
+    single
+      ? `${protocolLabel(data.protocol)} · port ${portLabel(data.peerPort)}`
+      : `${data.rawEdges.length} 个协议/端口（点击查看明细）`,
+    `out ${formatBytes(data.bytesOut)} (${data.packetsOut} pkt / ${data.windowsOut} 窗口)`,
+    `in ${formatBytes(data.bytesIn)} (${data.packetsIn} pkt / ${data.windowsIn} 窗口)`,
+  ]
+  if (!single) {
+    const top = [...data.rawEdges]
+      .sort(
+        (left, right) =>
+          right.bytes_in + right.bytes_out - (left.bytes_in + left.bytes_out),
+      )
+      .slice(0, 6)
+    for (const row of top) {
+      parts.push(
+        `· ${protocolLabel(row.protocol)}/${portLabel(row.peer_port)}  out ${formatBytes(row.bytes_out)} · in ${formatBytes(row.bytes_in)}`,
+      )
+    }
+    if (data.rawEdges.length > top.length) {
+      parts.push(`… 共 ${data.rawEdges.length} 条`)
+    }
+  }
+  if (data.collapsed) parts.push('已折叠（点击查看原始对端）')
   return parts.join('\n')
 }
 
@@ -94,17 +127,9 @@ export function HostFlowCanvas({
           const data = edge.data
           const selected = selectedEdgeId === data.id
           const label = edgeLabel(data.bytesIn, data.bytesOut)
-          const title = [
-            `${data.hostId} ↔ ${data.peerKey}`,
-            `${protocolLabel(data.protocol)} · port ${portLabel(data.peerPort)}`,
-            `out ${formatBytes(data.bytesOut)} (${data.packetsOut} pkt / ${data.windowsOut} 窗口)`,
-            `in ${formatBytes(data.bytesIn)} (${data.packetsIn} pkt / ${data.windowsIn} 窗口)`,
-            data.collapsed ? '已折叠（点击查看原始对端）' : '',
-          ]
-            .filter(Boolean)
-            .join('\n')
-          const midX = (edge.x1 + edge.x2) / 2
-          const midY = (edge.y1 + edge.y2) / 2
+          const title = edgeTitle(data)
+          const labelX = edge.label?.x ?? (edge.x1 + edge.x2) / 2
+          const labelY = edge.label?.y ?? (edge.y1 + edge.y2) / 2 - 4
           return (
             <g key={edge.id} className={selected ? 'flow-edge-group flow-edge-group--selected' : 'flow-edge-group'}>
               <title>{title}</title>
@@ -124,7 +149,12 @@ export function HostFlowCanvas({
                 y2={edge.y2}
                 onClick={() => onSelectEdge?.(data)}
               />
-              <text className="flow-edge__label" x={midX} y={midY - 4} textAnchor="middle">
+              <text
+                className="flow-edge__label"
+                x={labelX}
+                y={labelY}
+                textAnchor={edge.labelAnchor ?? 'middle'}
+              >
                 {label}
               </text>
             </g>

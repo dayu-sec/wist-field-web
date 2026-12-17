@@ -135,7 +135,7 @@ test('时间窗预设：非法值回落 1h，范围与桶宽自洽', () => {
   assert.equal(range.bucketSeconds, 900)
 })
 
-test('主机流量图：同对端不同协议/端口拆成多条边，其他聚合保留合计', () => {
+test('主机流量图：同对端多协议/端口合并成一条视觉边，明细保留在 rawEdges', () => {
   const empty = buildHostFlowGraph([])
   assert.equal(empty.nodes.length, 0)
   assert.equal(empty.edges.length, 0)
@@ -145,9 +145,21 @@ test('主机流量图：同对端不同协议/端口拆成多条边，其他聚�
     flowEdge({ peer_addr: '1.1.1.1', protocol: '17', peer_port: '53', bytes_out: 50, packets_out: 1, windows_out: 1 }),
   ])
   assert.equal(graph.nodes.filter((node) => node.kind === 'peer').length, 1, '同一对端只一个节点')
-  assert.equal(graph.edges.length, 2, '不同协议/端口是两条边')
+  assert.equal(graph.edges.length, 1, '同对端只画一条视觉边，避免标注重叠')
+  const edge = graph.edges[0]
+  assert.equal(edge.bytesOut, 150)
+  assert.equal(edge.packetsOut, 3)
+  assert.equal(edge.rawEdges.length, 2, '协议/端口明细保留在 rawEdges')
+  assert.equal(edge.protocol, '', '协议不一致时不冒充单一协议')
+  assert.equal(edge.peerPort, '', '端口不一致时不冒充单一端口')
   const peer = graph.nodes.find((node) => node.kind === 'peer')
   assert.equal(peer.bytesOut, 150)
+
+  const single = buildHostFlowGraph([
+    flowEdge({ peer_addr: '2.2.2.2', protocol: '17', peer_port: '53', bytes_out: 80 }),
+  ])
+  assert.equal(single.edges[0].protocol, '17')
+  assert.equal(single.edges[0].peerPort, '53')
 
   const overflow = buildHostFlowGraph(
     [
@@ -675,10 +687,49 @@ test('主机流量图版式：同一主机的对端竖排，边标注落在两�
   // 主机与对端两列之间留出足够给边标注的宽度。
   assert.ok(peers[0].x - (host.x + host.width) >= 200)
   for (const edge of layout.edges) {
-    const midX = (edge.x1 + edge.x2) / 2
-    assert.ok(midX > host.x + host.width, '边标注中点应在主机卡片右侧之外')
-    assert.ok(midX < peers[0].x, '边标注中点应在对端卡片左侧之外')
+    const label = edge.label
+    assert.ok(label, '边应带标注位置')
+    assert.ok(label.x > host.x + host.width, '边标注应在主机卡片右侧之外')
+    assert.ok(label.x < peers[0].x, '边标注应在对端卡片左侧之外')
+    assert.equal(edge.labelAnchor, 'end', '标注贴近对端右对齐')
   }
+})
+
+test('主机流量图：扇出多对端时每个对端一行一标注，纵向不重叠', () => {
+  const rows = []
+  for (let index = 0; index < 12; index += 1) {
+    for (const [protocol, port] of [
+      ['6', '443'],
+      ['6', '80'],
+      ['17', '53'],
+    ]) {
+      rows.push(
+        flowEdge({
+          peer_addr: `9.9.9.${index + 1}`,
+          protocol,
+          peer_port: port,
+          bytes_out: 1000 - index * 10,
+        }),
+      )
+    }
+  }
+  const graph = buildHostFlowGraph(rows)
+  assert.equal(graph.nodes.filter((node) => node.kind === 'peer').length, 12)
+  assert.equal(graph.edges.length, 12, '12 个对端只产生 12 条视觉边，而不是 36 条')
+  assert.ok(graph.edges.every((edge) => edge.rawEdges.length === 3))
+
+  const layout = layoutHostFlowGraph(graph)
+  assert.equal(layout.edges.length, 12)
+  const labels = layout.edges.map((edge) => edge.label).filter(Boolean)
+  assert.equal(labels.length, 12)
+  const sortedY = labels.map((label) => label.y).sort((left, right) => left - right)
+  for (let index = 1; index < sortedY.length; index += 1) {
+    assert.ok(
+      sortedY[index] - sortedY[index - 1] >= 55,
+      '相邻对端的标注至少隔开一行，不再叠在一起',
+    )
+  }
+  assert.ok(labels.every((label) => label.x > 0 && label.y > 0))
 })
 
 test('时间线：非法时间返回空、乱序桶仍按时间对齐、上限截断', () => {

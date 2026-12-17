@@ -240,6 +240,7 @@ export interface HostFlowEdge {
   target: string
   hostId: string
   peerKey: string
+  /** 仅当该边下所有原始边共用同一协议 / 对端端口时才有值；否则为空串（明细看 `rawEdges`）。 */
   protocol: string
   peerPort: string
   collapsed: boolean
@@ -267,7 +268,11 @@ interface PeerAgg {
   ips: Set<string>
   bytesIn: number
   bytesOut: number
-  edges: Map<string, HostFlowEdge>
+  packetsIn: number
+  packetsOut: number
+  windowsIn: number
+  windowsOut: number
+  rawEdges: FlowEdgeRow[]
 }
 
 function totalBytes(edge: { bytesIn: number; bytesOut: number }): number {
@@ -336,37 +341,20 @@ export function buildHostFlowGraph(
         ips: new Set<string>(),
         bytesIn: 0,
         bytesOut: 0,
-        edges: new Map<string, HostFlowEdge>(),
-      }
-      peer.ips.add(row.peer_addr)
-      peer.bytesIn += row.bytes_in
-      peer.bytesOut += row.bytes_out
-      const edgeKey = `${row.protocol}\u0000${row.peer_port}`
-      const edge = peer.edges.get(edgeKey) ?? {
-        id: `edge:${hostId}:${peerKey.key}:${row.protocol}:${row.peer_port}`,
-        source: hostNodeId,
-        target: '',
-        hostId,
-        peerKey: peerKey.key,
-        protocol: row.protocol,
-        peerPort: row.peer_port,
-        collapsed: peerKey.collapsed,
-        bytesIn: 0,
-        bytesOut: 0,
         packetsIn: 0,
         packetsOut: 0,
         windowsIn: 0,
         windowsOut: 0,
         rawEdges: [],
       }
-      edge.bytesIn += row.bytes_in
-      edge.bytesOut += row.bytes_out
-      edge.packetsIn += row.packets_in
-      edge.packetsOut += row.packets_out
-      edge.windowsIn += row.windows_in
-      edge.windowsOut += row.windows_out
-      edge.rawEdges.push(row)
-      peer.edges.set(edgeKey, edge)
+      peer.ips.add(row.peer_addr)
+      peer.bytesIn += row.bytes_in
+      peer.bytesOut += row.bytes_out
+      peer.packetsIn += row.packets_in
+      peer.packetsOut += row.packets_out
+      peer.windowsIn += row.windows_in
+      peer.windowsOut += row.windows_out
+      peer.rawEdges.push(row)
       peers.set(peerKey.key, peer)
     }
 
@@ -417,15 +405,33 @@ export function buildHostFlowGraph(
           bytesOut: peer.bytesOut,
         })
       }
-      for (const edge of peer.edges.values()) {
-        edge.target = peerNodeId
-        outEdges.push(edge)
-      }
+      // 一个对端节点只画一条视觉边：同对端的多个协议/端口在这里合并，
+      // 原始明细保留在 `rawEdges`（悬停 / 点击面板可展开，避免标注叠在一起）。
+      const rawEdges = peer.rawEdges
+      const protocols = new Set(rawEdges.map((row) => row.protocol))
+      const ports = new Set(rawEdges.map((row) => row.peer_port))
+      outEdges.push({
+        id: `edge:${hostId}:${peer.key}`,
+        source: hostNodeId,
+        target: peerNodeId,
+        hostId,
+        peerKey: peer.key,
+        protocol: protocols.size === 1 ? (rawEdges[0]?.protocol ?? '') : '',
+        peerPort: ports.size === 1 ? (rawEdges[0]?.peer_port ?? '') : '',
+        collapsed: peer.collapsed || isOther,
+        bytesIn: peer.bytesIn,
+        bytesOut: peer.bytesOut,
+        packetsIn: peer.packetsIn,
+        packetsOut: peer.packetsOut,
+        windowsIn: peer.windowsIn,
+        windowsOut: peer.windowsOut,
+        rawEdges,
+      })
     }
 
     for (const peer of kept) addPeerNode(peer, false)
     if (overflow.length > 0) {
-      // 超出的对端折叠成一条聚合边（保留 rawEdges 供展开）。
+      // 超出的对端折叠成一个节点（保留 rawEdges 供展开）。
       const other: PeerAgg = {
         key: '__other__',
         label: `其他（${overflow.length} 个对端）`,
@@ -433,45 +439,12 @@ export function buildHostFlowGraph(
         ips: new Set(overflow.flatMap((peer) => [...peer.ips])),
         bytesIn: overflow.reduce((sum, peer) => sum + peer.bytesIn, 0),
         bytesOut: overflow.reduce((sum, peer) => sum + peer.bytesOut, 0),
-        edges: new Map(),
+        packetsIn: overflow.reduce((sum, peer) => sum + peer.packetsIn, 0),
+        packetsOut: overflow.reduce((sum, peer) => sum + peer.packetsOut, 0),
+        windowsIn: overflow.reduce((sum, peer) => sum + peer.windowsIn, 0),
+        windowsOut: overflow.reduce((sum, peer) => sum + peer.windowsOut, 0),
+        rawEdges: overflow.flatMap((peer) => peer.rawEdges),
       }
-      const rawEdges = overflow.flatMap((peer) =>
-        [...peer.edges.values()].flatMap((edge) => edge.rawEdges),
-      )
-      const otherEdge: HostFlowEdge = {
-        id: `edge:${hostId}:__other__`,
-        source: hostNodeId,
-        target: '',
-        hostId,
-        peerKey: '__other__',
-        protocol: '',
-        peerPort: '',
-        collapsed: true,
-        bytesIn: other.bytesIn,
-        bytesOut: other.bytesOut,
-        packetsIn: overflow.reduce(
-          (sum, peer) =>
-            sum + [...peer.edges.values()].reduce((inner, edge) => inner + edge.packetsIn, 0),
-          0,
-        ),
-        packetsOut: overflow.reduce(
-          (sum, peer) =>
-            sum + [...peer.edges.values()].reduce((inner, edge) => inner + edge.packetsOut, 0),
-          0,
-        ),
-        windowsIn: overflow.reduce(
-          (sum, peer) =>
-            sum + [...peer.edges.values()].reduce((inner, edge) => inner + edge.windowsIn, 0),
-          0,
-        ),
-        windowsOut: overflow.reduce(
-          (sum, peer) =>
-            sum + [...peer.edges.values()].reduce((inner, edge) => inner + edge.windowsOut, 0),
-          0,
-        ),
-        rawEdges,
-      }
-      other.edges.set('__other__', otherEdge)
       addPeerNode(other, true)
     }
   }
@@ -1067,6 +1040,9 @@ export interface PositionedEdge<T = unknown> {
   y2: number
   /** 折线路径（拓扑叠加的走线用）；缺省时渲染成直线 x1,y1 -> x2,y2。 */
   points?: PositionedPoint[]
+  /** 边标注的推荐位置与对齐方式（主机流量图把标注对齐到对端行，避免叠在一起）。 */
+  label?: PositionedPoint
+  labelAnchor?: 'start' | 'middle' | 'end'
   data: T
 }
 
@@ -1137,28 +1113,21 @@ export function layoutHostFlowGraph(graph: HostFlowGraph): HostFlowLayout {
     cursorY += blockHeight + hostGap
   }
 
-  // 同一对端节点的多条边（不同协议/端口）在两端做小偏移，避免完全重叠。
-  const pairCount = new Map<string, number>()
-  for (const edge of graph.edges) {
-    pairCount.set(`${edge.source}->${edge.target}`, (pairCount.get(`${edge.source}->${edge.target}`) ?? 0) + 1)
-  }
-  const pairSeen = new Map<string, number>()
+  // 一个对端节点只有一条边；标注贴近对端行右对齐，随对端竖排展开，
+  // 不会像放在两列中点那样在主机中线附近挤成一团。
   const edges: PositionedEdge<HostFlowEdge>[] = []
   for (const edge of graph.edges) {
     const source = positions.get(edge.source)
     const target = positions.get(edge.target)
     if (!source || !target) continue
-    const pairKey = `${edge.source}->${edge.target}`
-    const count = pairCount.get(pairKey) ?? 1
-    const index = pairSeen.get(pairKey) ?? 0
-    pairSeen.set(pairKey, index + 1)
-    const offset = count > 1 ? (index - (count - 1) / 2) * 14 : 0
     edges.push({
       id: edge.id,
       x1: source.x + source.width,
-      y1: source.y + source.height / 2 + offset,
+      y1: source.y + source.height / 2,
       x2: target.x,
-      y2: target.y + target.height / 2 + offset,
+      y2: target.y + target.height / 2,
+      label: { x: target.x - 12, y: target.y + target.height / 2 - 8 },
+      labelAnchor: 'end',
       data: edge,
     })
   }

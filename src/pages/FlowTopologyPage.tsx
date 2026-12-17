@@ -563,10 +563,11 @@ export function FlowTopologyPage({
 
   const selectHostEdge = useCallback(
     (edge: HostFlowEdge) => {
-      pickEdgeGroup(
-        `${edge.hostId} ↔ ${edge.peerKey} · ${protocolLabel(edge.protocol)} · 端口 ${portLabel(edge.peerPort)}`,
-        edge.rawEdges,
-      )
+      const detail =
+        edge.rawEdges.length > 1
+          ? `${edge.hostId} ↔ ${edge.peerKey}（${edge.rawEdges.length} 个协议/端口明细）`
+          : `${edge.hostId} ↔ ${edge.peerKey} · ${protocolLabel(edge.protocol)} · 端口 ${portLabel(edge.peerPort)}`
+      pickEdgeGroup(detail, edge.rawEdges)
     },
     [pickEdgeGroup],
   )
@@ -608,7 +609,7 @@ export function FlowTopologyPage({
   )
   const hostLayout = useMemo(() => layoutHostFlowGraph(hostGraph), [hostGraph])
   const selectedHostEdgeId = useMemo(() => {
-    if (!edgePanel || edgePanel.rawEdges.length !== 1) return null
+    if (!edgePanel || edgePanel.rawEdges.length === 0) return null
     return findHostEdgeId(hostGraph.edges, edgePanel.rawEdges[0])
   }, [edgePanel, hostGraph])
 
@@ -627,7 +628,7 @@ export function FlowTopologyPage({
     [overlay],
   )
   const selectedOverlayEdgeId = useMemo(() => {
-    if (!edgePanel || edgePanel.rawEdges.length !== 1) return null
+    if (!edgePanel || edgePanel.rawEdges.length === 0) return null
     const raw = edgePanel.rawEdges[0]
     return overlay?.edges.find((edge) => edge.rawEdges.includes(raw))?.id ?? null
   }, [edgePanel, overlay])
