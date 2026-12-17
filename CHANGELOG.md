@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 0.16.2 · 2026-12-17
+
+- **类型与客户端同步流记录 v2 / 内网关注会话**：`FlowRow` 补 `traffic_role` /
+  `instigated_by` / `initiated_direction` / `tcp_flags`；`FlowQuery` 补三个来源筛选；
+  新增 `InternalFlowRow` / `InternalFlowListPage` / `InternalFlowQuery` 与 `listInternalFlows()`
+  对接 BFF `/api/flows/internal`（本轮无页面改动）。
+
 ## 0.16.1 · 2026-12-17
 
 - **修复流量拓扑主机↔对端图的标注重叠**：同一对端的多个协议/端口合并成一条视觉边，

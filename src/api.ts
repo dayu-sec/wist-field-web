@@ -369,10 +369,16 @@ export function contentUrl(id: string): string {
   return withTenant(`/api/evidence/${encodeURIComponent(id)}/content`)
 }
 
-// ── 主机流记录（`wist.host_flow/v1`） ─────────────────────────────────────────
+// ── 主机流记录（`wist.host_flow/v1` 与 `v2`） ──────────────────────────────────
 //
 // 只读：写在数据面直投（wparse → 证据服务的 `/internal/flows`），浏览器只看结果。
 // `direction` 是**相对主机**的（外发 out / 入站 in），不是相对对端。
+// v2 新增 `traffic_role` / `instigated_by` / `initiated_direction` / 可选 `tcp_flags`；
+// v1 历史行缺这些字段，读侧按 `unknown` 处理（服务端也这么返回）。
+
+export type TrafficRole = 'endpoint' | 'forwarded' | 'unknown'
+export type InstigatedBy = 'local' | 'remote' | 'unknown'
+export type InitiatedDirection = 'in' | 'out' | 'unknown'
 
 export interface FlowRow {
   /**
@@ -404,6 +410,14 @@ export interface FlowRow {
   /** 本窗口只覆盖了一部分（进程启动 / 读表竞态），`partial_reason` 说原因。 */
   partial: boolean
   partial_reason: string | null
+  /** 连接来源（v2）：本机是端点还是转发者；旧证据服务 / v1 行为 `unknown`。 */
+  traffic_role?: TrafficRole
+  /** 发起方（v2）：仅 endpoint 可为 `local` / `remote`。 */
+  instigated_by?: InstigatedBy
+  /** 发起握手包方向（v2）。 */
+  initiated_direction?: InitiatedDirection
+  /** 握手证据串（`syn` / `syn+ack`）；无证据或旧版本为 `null` / `undefined`。 */
+  tcp_flags?: string | null
 }
 
 export interface FlowListPage {
@@ -438,6 +452,12 @@ export interface FlowQuery {
   exclude?: string
   /** 字节下限：只返回 `bytes` **严格大于**该值的行。 */
   bytesGt?: number
+  /** 连接来源（v2 筛选）；v1 历史行归 `unknown`。 */
+  trafficRole?: TrafficRole
+  /** 发起方（v2 筛选）。 */
+  instigatedBy?: InstigatedBy
+  /** 发起握手包方向（v2 筛选）。 */
+  initiatedDirection?: InitiatedDirection
   since?: string
   until?: string
   limit?: number
@@ -455,6 +475,9 @@ function flowParams(query: FlowQuery): string {
   if (query.peerPort) params.set('peer_port', query.peerPort)
   if (query.exclude) params.set('exclude', query.exclude)
   if (query.bytesGt !== undefined) params.set('bytes_gt', String(query.bytesGt))
+  if (query.trafficRole) params.set('traffic_role', query.trafficRole)
+  if (query.instigatedBy) params.set('instigated_by', query.instigatedBy)
+  if (query.initiatedDirection) params.set('initiated_direction', query.initiatedDirection)
   if (query.since) params.set('since', query.since)
   if (query.until) params.set('until', query.until)
   if (query.limit) params.set('limit', String(query.limit))
@@ -464,6 +487,77 @@ function flowParams(query: FlowQuery): string {
 
 export function listFlows(query: FlowQuery = {}): Promise<FlowListPage> {
   return request<FlowListPage>(`/api/flows${flowParams(query)}`)
+}
+
+/** 内网关注会话（`wist.internal_flow/v1`，独立表；会话级而非 60s 窗口）。 */
+export interface InternalFlowRow {
+  host_id: string
+  host_name: string | null
+  ifname: string
+  rule_id: string
+  direction: string
+  protocol: string
+  srcaddr: string
+  srcport: string
+  dstaddr: string
+  dstport: string
+  icmp_type: string | null
+  icmp_code: string | null
+  traffic_role: TrafficRole
+  instigated_by: InstigatedBy
+  initiated_direction: InitiatedDirection
+  tcp_flags: string | null
+  first_seen: string
+  last_seen: string
+  packets: number
+  bytes: number
+  truncated: boolean
+  dropped: number
+  partial: boolean
+  partial_reason: string | null
+}
+
+export interface InternalFlowListPage {
+  rows: InternalFlowRow[]
+  next_cursor: string | null
+}
+
+export interface InternalFlowQuery {
+  hostId?: string
+  ruleId?: string
+  peer?: string
+  direction?: '' | 'in' | 'out'
+  protocol?: string
+  port?: string
+  peerPort?: string
+  exclude?: string
+  trafficRole?: TrafficRole
+  instigatedBy?: InstigatedBy
+  initiatedDirection?: InitiatedDirection
+  since?: string
+  until?: string
+  limit?: number
+  cursor?: string | null
+}
+
+export function listInternalFlows(query: InternalFlowQuery = {}): Promise<InternalFlowListPage> {
+  const params = new URLSearchParams()
+  if (query.hostId) params.set('host_id', query.hostId)
+  if (query.ruleId) params.set('rule_id', query.ruleId)
+  if (query.peer) params.set('peer', query.peer)
+  if (query.direction) params.set('direction', query.direction)
+  if (query.protocol) params.set('protocol', query.protocol)
+  if (query.port) params.set('port', query.port)
+  if (query.peerPort) params.set('peer_port', query.peerPort)
+  if (query.exclude) params.set('exclude', query.exclude)
+  if (query.trafficRole) params.set('traffic_role', query.trafficRole)
+  if (query.instigatedBy) params.set('instigated_by', query.instigatedBy)
+  if (query.initiatedDirection) params.set('initiated_direction', query.initiatedDirection)
+  if (query.since) params.set('since', query.since)
+  if (query.until) params.set('until', query.until)
+  if (query.limit) params.set('limit', String(query.limit))
+  if (query.cursor) params.set('cursor', query.cursor)
+  return request<InternalFlowListPage>(`/api/flows/internal${params.size > 0 ? `?${params.toString()}` : ''}`)
 }
 
 export function listFlowPeers(query: {
