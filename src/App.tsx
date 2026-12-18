@@ -12,6 +12,7 @@ import { ScopeEmptyGate } from './components/ScopeEmptyGate'
 import { TenantGate } from './components/TenantGate'
 import { TokenGate } from './components/TokenGate'
 import { clearTenant, getTenant } from './tenant'
+import { DistributionPage } from './pages/DistributionPage'
 import { EvidenceDetailPage } from './pages/EvidenceDetailPage'
 import { EvidencePage } from './pages/EvidencePage'
 import { FlowsPage } from './pages/FlowsPage'
@@ -47,6 +48,7 @@ const TABS: Tab[] = [
   'live',
   'metrics',
   'health',
+  'distribution',
   'ingest',
 ]
 
@@ -387,6 +389,8 @@ export default function App() {
       ) : null}
 
       {route.tab === 'metrics' ? <MetricsPage /> : null}
+
+      {route.tab === 'distribution' ? <DistributionPage /> : null}
 
       {route.tab === 'flows' ? <FlowsPage /> : null}
 

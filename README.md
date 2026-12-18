@@ -27,6 +27,7 @@
 | 软件资产 | 可用（数据待接入） | `GET /api/atlas/software`（按软件看机器）、`GET /api/atlas/software/hosts?key=`（该软件在哪些机器）、`GET /api/atlas/hosts/{id}/software`（按主机看）。数据来自 DSNAP 的 `governed_software[]`，写入链路尚未接入，当前为空态 |
 | 运行指标 | 占位 | 平台侧尚无聚合（现网的 VM 在各网关栈里） |
 | 接口可用性 | 可用 | 三个 tab：探活结果（`GET /api/health.interfaces[]` + 本次会话可用率）/ 证据读取 API（`GET /api/evidence/openapi.json`）/ 资产拓扑 API（`GET /api/atlas/openapi.json`）。tab 走路由：`#/health`、`#/health/evidence`、`#/health/atlas` |
+| 数据分发 | 可用 | 展示 field-api 的分发目标（不含 token）与调用历史，支持「立即分发」：`GET /api/distribution/history`、`POST /api/distribution/run`；路由 `#/distribution` |
 | 安全设备 | 占位 | `containment_capabilities` 尚未上报 |
 
 **占位页不是"待美化"，是"没数据源"**：缺什么、按什么顺序接，页面上都写出来了。
@@ -37,6 +38,16 @@
 GET  /api/health
      → { status, version?, sources: { evidence|atlas|metrics|devices: { status, detail? } },
          interfaces: [{ id, label, covers, url?, status, detail?, latency_ms?, checked_at_ms? }] }
+
+GET  /api/distribution/history
+     → { configured, interval_secs, targets: [{ id, source, kind, snapshot_base_url }],
+         records: [{ id, started_at_ms, finished_at_ms, trigger, subject, ok,
+                     results: [{ target, source, kind, tenant, ok, detail }] }] }
+     分发目标概览（不回显 token）+ 最近 100 轮历史（新 → 旧）。
+
+POST /api/distribution/run
+     → { record: DistributionRunRecord }
+     手动跑一轮数据分发（配置见下）并写入历史；任一目标失败时整体 502，record 仍完整返回。
 
 GET  /api/evidence?subject_id=&kind=&since=&limit=&cursor=
      → { artifacts: [EvidenceArtifact], next_cursor }
@@ -65,6 +76,26 @@ POST /api/evidence/{cmd_id}:presign
 
 `EvidenceArtifact` 的字段与 `wist-evidence` 索引行一致（见
 `design/center/evidence-service.md` §5.1）。
+
+## 数据分发
+
+把本栈算出来的数据按客户推送到中心快照端点（如安全访问单元导出）：
+
+```text
+atlas GET /api/secure-access-units/export?tenant=<cust_id>
+  └─► PUT <snapshot_base_url>/api/v1/open/atlas/snapshots/<kind>?tenant=<cust_id>
+```
+
+分发目标在**独立配置文件** `distribution.toml` 中配置（由 field-api 读取）：
+
+- 路径：`WIST_FIELD_DISTRIBUTION_CONFIG` 显式指定；否则默认取主配置同目录的 `distribution.toml`；
+- 文件不存在 = 不启用分发；
+- `source` 是闭集：`secure-access-units` 读 atlas `/api/secure-access-units/export`，
+  `ztna-asset-model` 读 atlas `/api/export/ztna/asset-model`；
+- 租户取自 `[evidence].allowed_tenants`（单客户站点取 `default_tenant`），每个客户各推一份；
+- 启动时立即跑一轮，之后按 `interval_secs`（默认 300）周期执行；`POST /api/distribution/run` 可手动触发；
+- 每轮结果写入历史（默认跟凭据状态表同目录的 `distribution-history.json`，可用 `distribution.toml` 的 `history_path` 覆盖）；
+- `GET /api/distribution/history` 供本页「数据分发」展示目标与调用历史。
 
 ## 资产拓扑（组件化，不是 iframe）
 

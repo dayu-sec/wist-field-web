@@ -259,6 +259,51 @@ export function getSession(): Promise<SessionInfo> {
   return request<SessionInfo>('/api/session')
 }
 
+/** `GET /api/distribution/history`：分发目标概览（不含 token）与历史记录。 */
+export interface DistributionTargetSummary {
+  id: string
+  source: string
+  kind: string
+  snapshot_base_url: string
+}
+
+export interface DistributionResult {
+  target: string
+  source: string
+  kind: string
+  tenant: string
+  ok: boolean
+  detail: string
+}
+
+export interface DistributionRunRecord {
+  id: number
+  started_at_ms: number
+  finished_at_ms: number
+  trigger: string
+  subject: string | null
+  ok: boolean
+  results: DistributionResult[]
+}
+
+export interface DistributionHistory {
+  configured: boolean
+  interval_secs: number
+  targets: DistributionTargetSummary[]
+  records: DistributionRunRecord[]
+}
+
+export function getDistributionHistory(): Promise<DistributionHistory> {
+  return request<DistributionHistory>('/api/distribution/history')
+}
+
+/** `POST /api/distribution/run`：手动跑一轮分发（会写入历史）。 */
+export function runDistribution(): Promise<{ record: DistributionRunRecord }> {
+  return request<{ record: DistributionRunRecord }>('/api/distribution/run', {
+    method: 'POST',
+  })
+}
+
 /** 登录的结果：把令牌换成「你是谁 + 给了什么角色」。 */
 export interface LoginResult {
   credential_id: string

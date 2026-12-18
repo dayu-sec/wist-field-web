@@ -17,6 +17,7 @@ export type Tab =
   | 'live'
   | 'metrics'
   | 'health'
+  | 'distribution'
   | 'ingest'
 
 /**
@@ -48,6 +49,7 @@ const TAB_LABELS: Record<Tab, string> = {
   live: '实时流量',
   metrics: '运行指标',
   health: '接口可用性',
+  distribution: '数据分发',
   ingest: '数据面接入',
 }
 
@@ -75,6 +77,7 @@ const NAV_MAIN: { tab: Tab; icon: ReactNode }[] = [
 
 const NAV_PLATFORM: { tab: Tab; icon: ReactNode }[] = [
   { tab: 'health', icon: <IconHealth /> },
+  { tab: 'distribution', icon: <IconDistribution /> },
   { tab: 'ingest', icon: <IconIngest /> },
 ]
 
@@ -242,6 +245,17 @@ function IconHealth() {
   return (
     <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
       <path d="M1.8 8.6h2.6l1.5-3.9 2.2 7 1.6-3.1h4.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function IconDistribution() {
+  return (
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+      <circle cx="3" cy="8" r="1.7" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="13" cy="3.4" r="1.7" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="13" cy="12.6" r="1.7" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M4.6 7.2 11.4 4.1M4.6 8.8l6.8 3.1" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
   )
 }

@@ -4743,6 +4743,45 @@ a:focus-visible {
   }
 }
 
+/* 分发历史：一轮一个块（头行 + 结果表），块之间用间距分隔。 */
+.dist-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dist-run {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+}
+
+.dist-run__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.dist-run__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dist-run__time {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 720px) {
   .flow-filter__grid {
     grid-template-columns: minmax(0, 1fr);

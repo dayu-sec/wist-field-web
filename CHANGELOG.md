@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 0.17.0 · 2026-12-18
+
+- **新增「数据分发」页**（导航「数据分发」，`#/distribution`）：展示 field-api 分发目标
+  （id / source / kind / 中心快照地址）与最近 100 轮调用历史（定时 / 手动、操作者、每目标×客户结果），
+  支持「立即分发」触发 `POST /api/distribution/run`；未配置目标时给出配置提示。
+- `api.ts` 新增 `getDistributionHistory()` / `runDistribution()` 与分发历史类型。
+
 ## 0.16.2 · 2026-12-17
 
 - **类型与客户端同步流记录 v2 / 内网关注会话**：`FlowRow` 补 `traffic_role` /
