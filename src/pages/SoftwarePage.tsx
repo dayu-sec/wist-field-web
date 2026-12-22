@@ -3,14 +3,23 @@ import {
   ApiError,
   getAtlasHosts,
   getHostSoftware,
+  getLibraries,
+  getLibraryHosts,
   getSoftwareGroups,
   getSoftwareHosts,
   type AtlasHostItem,
   type HostSoftwareItem,
+  type LibraryGroupPage,
+  type LibraryHostPage,
   type SoftwareGroupPage,
   type SoftwareHostPage,
 } from '../api'
 import { formatRelativeTime } from '../format'
+import {
+  libraryCategoryLabels,
+  libraryLoadedLabel,
+  libraryVersionText,
+} from '../libraryView'
 import { buildSoftwareCloud } from '../softwareCloud'
 import {
   Badge,
@@ -26,11 +35,12 @@ import {
 
 const REFRESH_MS = 60_000
 
-type Mode = 'by-host' | 'by-software'
+type Mode = 'by-host' | 'by-software' | 'by-library'
 
 const MODES: { id: Mode; label: string; hint: string }[] = [
   { id: 'by-host', label: '按主机', hint: '这台机器上值得管的软件' },
   { id: 'by-software', label: '按软件', hint: '这个软件在哪些机器上运行' },
+  { id: 'by-library', label: '动态库', hint: '这些共享库在哪些机器上运行' },
 ]
 
 const ROLE_LABELS: Record<string, string> = {
@@ -66,6 +76,12 @@ const STATUS_LABELS: Record<string, { label: string; tone: BadgeTone }> = {
   ai_suspected: { label: 'AI 推断', tone: 'amber' },
   observed: { label: '已观测', tone: 'gray' },
   identity_missing: { label: '无权威身份', tone: 'amber' },
+}
+
+function LibraryLoadedBadge({ loaded }: { loaded: string }) {
+  const label = libraryLoadedLabel(loaded)
+  const tone: BadgeTone = label === '已加载' ? 'green' : label === '未知' ? 'amber' : 'gray'
+  return <Badge tone={tone}>{label}</Badge>
 }
 
 function errorText(err: unknown): string {
@@ -111,15 +127,21 @@ export function SoftwarePage() {
   const [groups, setGroups] = useState<SoftwareGroupPage | null>(null)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [selectedHosts, setSelectedHosts] = useState<SoftwareHostPage | null>(null)
+  const [libraries, setLibraries] = useState<LibraryGroupPage | null>(null)
+  const [selectedLibraryKey, setSelectedLibraryKey] = useState<string | null>(null)
+  const [selectedLibraryHosts, setSelectedLibraryHosts] = useState<LibraryHostPage | null>(null)
   const [query, setQuery] = useState('')
   const [exposedOnly, setExposedOnly] = useState(false)
+  const [loadedOnly, setLoadedOnly] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   // 详情请求的“最新一次”标记：连续点两行时，旧响应不能盖掉新选择。
   const groupRequest = useRef(0)
+  const libraryRequest = useRef(0)
   // 主机视图同理：快速切换主机时，上一台机器的慢响应不能盖掉当前这台。
   const hostRequest = useRef(0)
   const selectedGroupRef = useRef<HTMLDivElement | null>(null)
+  const selectedLibraryRef = useRef<HTMLDivElement | null>(null)
 
   const liveHosts = useMemo(() => (hosts ?? []).filter((host) => !host.stale), [hosts])
   // 空态要说清「从没上报」还是「上报了但没有值得管的」：判据是这台主机有没有库存观测。
@@ -157,13 +179,32 @@ export function SoftwarePage() {
     setGroups(await getSoftwareGroups({ q: text || undefined, exposed }))
   }, [])
 
+  const loadLibraryView = useCallback(async (text: string, loaded: boolean) => {
+    setLibraries(
+      await getLibraries({ q: text || undefined, loaded: loaded ? 'true' : undefined }),
+    )
+  }, [])
+
   const refreshActive = useCallback(async () => {
     if (mode === 'by-host') {
       if (hostId) await loadHostView(hostId)
       return
     }
-    await loadGroupView(query.trim(), exposedOnly)
-  }, [hostId, loadGroupView, loadHostView, mode, query, exposedOnly])
+    if (mode === 'by-software') {
+      await loadGroupView(query.trim(), exposedOnly)
+      return
+    }
+    await loadLibraryView(query.trim(), loadedOnly)
+  }, [
+    hostId,
+    loadGroupView,
+    loadHostView,
+    loadLibraryView,
+    mode,
+    query,
+    exposedOnly,
+    loadedOnly,
+  ])
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -176,7 +217,7 @@ export function SoftwarePage() {
     try {
       await refreshActive()
     } catch (err) {
-      failures.push(`软件：${errorText(err)}`)
+      failures.push(`${mode === 'by-library' ? '动态库' : '软件'}：${errorText(err)}`)
     }
     setError(failures.length > 0 ? failures.join('；') : null)
     setLoading(false)
@@ -204,6 +245,14 @@ export function SoftwarePage() {
     return () => window.clearTimeout(timer)
   }, [exposedOnly, loadGroupView, mode, query])
 
+  useEffect(() => {
+    if (mode !== 'by-library') return
+    const timer = window.setTimeout(() => {
+      void loadLibraryView(query.trim(), loadedOnly).catch((err) => setError(errorText(err)))
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [loadedOnly, loadLibraryView, mode, query])
+
   // 自动刷新只刷“当前视图”，不重拉主机。
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -219,6 +268,12 @@ export function SoftwarePage() {
     setSelectedHosts(null)
   }, [mode, query, exposedOnly])
 
+  useEffect(() => {
+    libraryRequest.current += 1
+    setSelectedLibraryKey(null)
+    setSelectedLibraryHosts(null)
+  }, [mode, query, loadedOnly])
+
   const openGroup = useCallback(async (key: string) => {
     const requestId = groupRequest.current + 1
     groupRequest.current = requestId
@@ -232,11 +287,29 @@ export function SoftwarePage() {
     }
   }, [])
 
+  const openLibrary = useCallback(async (key: string) => {
+    const requestId = libraryRequest.current + 1
+    libraryRequest.current = requestId
+    setSelectedLibraryKey(key)
+    setSelectedLibraryHosts(null)
+    try {
+      const hosts = await getLibraryHosts(key)
+      if (requestId === libraryRequest.current) setSelectedLibraryHosts(hosts)
+    } catch (err) {
+      if (requestId === libraryRequest.current) setError(errorText(err))
+    }
+  }, [])
+
   // 从云图 / 列表点开一个软件后，把机器列表滚进视野（导航入口不必再手动找）。
   useEffect(() => {
     if (!selectedKey) return
     selectedGroupRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }, [selectedKey])
+
+  useEffect(() => {
+    if (!selectedLibraryKey) return
+    selectedLibraryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }, [selectedLibraryKey])
 
   const summary =
     mode === 'by-host'
@@ -245,23 +318,31 @@ export function SoftwarePage() {
           ? '正在读取…'
           : '尚未读取'
         : `${hostSoftware.length} 个软件实例`
-      : groups === null
-        ? loading
-          ? '正在读取…'
-          : '尚未读取'
-        : `${groups.software.length < groups.total ? `${groups.software.length} / ${groups.total}` : `${groups.total}`} 个软件 · ${
-            query.trim() || exposedOnly ? '已筛选 · ' : ''
-          }按机器数排序`
+      : mode === 'by-software'
+        ? groups === null
+          ? loading
+            ? '正在读取…'
+            : '尚未读取'
+          : `${groups.software.length < groups.total ? `${groups.software.length} / ${groups.total}` : `${groups.total}`} 个软件 · ${
+              query.trim() || exposedOnly ? '已筛选 · ' : ''
+            }按机器数排序`
+        : libraries === null
+          ? loading
+            ? '正在读取…'
+            : '尚未读取'
+          : `${libraries.libraries.length < libraries.total ? `${libraries.libraries.length} / ${libraries.total}` : `${libraries.total}`} 个动态库 · ${
+              query.trim() || loadedOnly ? '已筛选 · ' : ''
+            }按机器数排序`
 
   return (
     <PageShell
       title="软件资产"
       summary={
         <>
-          这台机器上值得管的软件，以及每个软件在哪些机器上运行。
+          这台机器上值得管的软件，以及每个软件在哪些机器上运行；安全相关的共享库见「动态库」页签。
           <span className="muted">
             {' '}
-            只算此刻在跑的软件；列表里没有某一项，不等于机器上没装。
+            软件只算此刻在跑的；列表里没有某一项，不等于机器上没装。
           </span>
         </>
       }
@@ -376,7 +457,7 @@ export function SoftwarePage() {
                 </>
               )}
             </Card>
-          ) : (
+          ) : mode === 'by-software' ? (
             <Card title="按软件看" subtitle={summary}>
               <div className="filter-bar filter-bar--software">
                 <div className="filter-field">
@@ -649,6 +730,269 @@ export function SoftwarePage() {
                 </div>
               ) : null}
             </Card>
+          ) : (
+            <Card title="动态库" subtitle={summary}>
+              <div className="filter-bar filter-bar--software">
+                <div className="filter-field">
+                  <label className="field__label" htmlFor="library-search">
+                    搜索
+                  </label>
+                  <span className="search-input">
+                    <input
+                      id="library-search"
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                      placeholder="库名 / 包名 / 路径 / 版本"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    {query ? (
+                      <button
+                        type="button"
+                        className="search-input__clear"
+                        onClick={() => setQuery('')}
+                        aria-label="清空搜索"
+                        title="清空搜索"
+                      >
+                        ×
+                      </button>
+                    ) : null}
+                  </span>
+                </div>
+                <div className="filter-field">
+                  <span className="field__label">范围</span>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={loadedOnly}
+                      onChange={(event) => setLoadedOnly(event.target.checked)}
+                    />
+                    <span>只看已加载</span>
+                  </label>
+                </div>
+                {query.trim() || loadedOnly ? (
+                  <div className="filter-field">
+                    <span className="field__label">操作</span>
+                    <button
+                      type="button"
+                      className="button button--ghost"
+                      onClick={() => {
+                        setQuery('')
+                        setLoadedOnly(false)
+                      }}
+                    >
+                      重置筛选
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
+              {libraries === null ? (
+                <p className="muted">{loading ? '正在读取…' : '尚未读取'}</p>
+              ) : (
+                <>
+                  {libraries.truncated ? (
+                    <InfoBanner tone="warn">
+                      数据量超过扫描上限，本次结果可能不完整（只统计了前一批现役实例）。
+                    </InfoBanner>
+                  ) : null}
+
+                  {libraries.libraries.length === 0 ? (
+                    <Empty
+                      title={
+                        query.trim()
+                          ? `没有匹配「${query.trim()}」的动态库`
+                          : loadedOnly
+                            ? '没有已加载的动态库'
+                            : '还没有动态库进清单'
+                      }
+                      hint={
+                        query.trim()
+                          ? '这是搜索无命中，不是没数据；清空搜索即可看全部。'
+                          : loadedOnly
+                            ? '这是「只看已加载」筛出来的结果，取消勾选即可看全部。'
+                            : 'Linux 主机需要升级到 agentd 0.77.0 及以上并完成一次 package 面采集；未上报共享库时这里为空。读取失败会单独显示红色错误条；这条空态只表示查询成功、结果为空。'
+                      }
+                    />
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th>动态库</th>
+                            <th>分类</th>
+                            <th>版本分布</th>
+                            <th className="table__num">机器数</th>
+                            <th className="table__num">已加载</th>
+                            <th>最近观测</th>
+                            <th />
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {libraries.libraries.map((item) => {
+                            const categories = libraryCategoryLabels(item.categories)
+                            return (
+                              <tr
+                                key={item.key}
+                                className={
+                                  selectedLibraryKey === item.key
+                                    ? 'table__row--selected'
+                                    : undefined
+                                }
+                              >
+                                <td>
+                                  <Mono>{item.name}</Mono>
+                                  {item.packageName && item.packageName !== item.name ? (
+                                    <span className="muted"> {item.packageName}</span>
+                                  ) : null}
+                                </td>
+                                <td>
+                                  {categories.length === 0 ? (
+                                    <span className="muted">—</span>
+                                  ) : (
+                                    <span
+                                      className="chips chips--bounded"
+                                      title={categories.join(' · ')}
+                                    >
+                                      {categories.slice(0, 3).map((label, index) => (
+                                        <span className="chip" key={`${label}-${index}`}>
+                                          {label}
+                                        </span>
+                                      ))}
+                                      {categories.length > 3 ? (
+                                        <span className="chip">+{categories.length - 3}</span>
+                                      ) : null}
+                                    </span>
+                                  )}
+                                </td>
+                                <td>
+                                  {item.versions.length === 0 ? (
+                                    <span className="muted">—</span>
+                                  ) : (
+                                    <span
+                                      className="chips chips--bounded"
+                                      title={item.versions
+                                        .map(
+                                          (entry) =>
+                                            `${libraryVersionText(entry.version)} × ${entry.hostCount}`,
+                                        )
+                                        .join(' · ')}
+                                    >
+                                      {item.versions.slice(0, 3).map((entry, index) => (
+                                        <span
+                                          className="chip"
+                                          key={`${entry.version}-${index}`}
+                                        >
+                                          {libraryVersionText(entry.version)} ×{' '}
+                                          <strong>{entry.hostCount}</strong>
+                                        </span>
+                                      ))}
+                                      {item.versions.length > 3 ? (
+                                        <span className="chip">+{item.versions.length - 3}</span>
+                                      ) : null}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="table__num">{item.hostCount}</td>
+                                <td className="table__num">
+                                  {item.loadedHostCount > 0 ? (
+                                    <Badge tone="green">{item.loadedHostCount} 台</Badge>
+                                  ) : (
+                                    <span className="muted">—</span>
+                                  )}
+                                </td>
+                                <td>{formatRelativeTime(item.lastSeenAt)}</td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    className="button button--ghost button--sm"
+                                    onClick={() => void openLibrary(item.key)}
+                                  >
+                                    查看机器
+                                  </button>
+                                </td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {selectedLibraryKey ? (
+                <div ref={selectedLibraryRef} style={{ marginTop: 16 }}>
+                  <Card
+                    title={`持有 ${selectedLibraryKey} 的机器`}
+                    subtitle={summaryForLibraryHosts(selectedLibraryHosts)}
+                  >
+                    {selectedLibraryHosts?.truncated ? (
+                      <InfoBanner tone="warn">
+                        数据量超过扫描上限，下面可能不是全部机器。
+                      </InfoBanner>
+                    ) : null}
+                    {selectedLibraryHosts === null ? (
+                      <p className="muted">正在读取…</p>
+                    ) : selectedLibraryHosts.hosts.length === 0 ? (
+                      <Empty
+                        title="没有机器持有它了"
+                        hint="可能是刚升级/重启，下一轮上报后会自动刷新。"
+                      />
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>主机</th>
+                              <th>路径</th>
+                              <th>版本</th>
+                              <th>包</th>
+                              <th>加载状态</th>
+                              <th>加载进程</th>
+                              <th>最近观测</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {selectedLibraryHosts.hosts.map((item) => (
+                              <tr key={`${item.hostId}:${item.libraryId}`}>
+                                <td>{item.hostName}</td>
+                                <td>
+                                  <Mono>{item.realPath || item.path}</Mono>
+                                </td>
+                                <td>{libraryVersionText(item.version)}</td>
+                                <td>{item.packageName ?? <span className="muted">—</span>}</td>
+                                <td>
+                                  <LibraryLoadedBadge loaded={item.loaded} />
+                                </td>
+                                <td>
+                                  {item.loadedProcessCount != null ||
+                                  item.loadedBy.length > 0 ? (
+                                    <span title={item.loadedBy.join(', ')}>
+                                      {item.loadedProcessCount ?? item.loadedBy.length} 个进程
+                                      {item.loadedBy.length > 0 ? (
+                                        <span className="muted">
+                                          {' '}
+                                          · {item.loadedBy.slice(0, 3).join('、')}
+                                          {item.loadedBy.length > 3 ? '…' : ''}
+                                        </span>
+                                      ) : null}
+                                    </span>
+                                  ) : (
+                                    <span className="muted">—</span>
+                                  )}
+                                </td>
+                                <td>{formatRelativeTime(item.lastSeenAt)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </Card>
+                </div>
+              ) : null}
+            </Card>
           )}
         </div>
       </Block>
@@ -664,4 +1008,14 @@ function summaryForKey(page: SoftwareHostPage | null): string {
   }
   const machineCount = new Set(page.hosts.map((host) => host.hostId)).size
   return `${machineCount} 台机器 · ${page.hosts.length} 个部署位`
+}
+
+function summaryForLibraryHosts(page: LibraryHostPage | null): string {
+  if (page === null) return '正在读取…'
+  if (page.hosts.length === 0) return '没有机器持有它'
+  if (page.total > page.hosts.length) {
+    return `共 ${page.total} 条记录（已显示 ${page.hosts.length}）`
+  }
+  const machineCount = new Set(page.hosts.map((host) => host.hostId)).size
+  return `${machineCount} 台机器 · ${page.hosts.length} 条记录`
 }

@@ -1990,3 +1990,84 @@ export async function getSoftwareHosts(key: string): Promise<SoftwareHostPage> {
   )
   return unwrapAtlas(body)
 }
+
+// ---------------------------------------------------------------------------
+// 安全相关共享库（动态库）
+//
+// 数据同样来自 atlas 经 BFF 代理；只包含 Linux 白名单动态库（agentd 0.77+ 上报）。
+// ---------------------------------------------------------------------------
+
+export interface LibraryVersionCount {
+  version: string
+  hostCount: number
+}
+
+export interface LibraryGroupItem {
+  /** 小写化的 soname，用于再查「在哪些机器上」。 */
+  key: string
+  name: string
+  packageName: string | null
+  categories: string[]
+  hostCount: number
+  loadedHostCount: number
+  versions: LibraryVersionCount[]
+  lastSeenAt: string
+}
+
+export interface LibraryGroupPage {
+  libraries: LibraryGroupItem[]
+  total: number
+  truncated: boolean
+}
+
+export type LibraryLoadedFilter = 'true' | 'false' | 'unknown'
+
+/** 按动态库看机器（跨主机聚合；机器数降序）。 */
+export async function getLibraries(params?: {
+  q?: string
+  category?: string
+  loaded?: LibraryLoadedFilter
+}): Promise<LibraryGroupPage> {
+  const query = new URLSearchParams()
+  query.set('limit', '500')
+  if (params?.q) query.set('q', params.q)
+  if (params?.category) query.set('category', params.category)
+  if (params?.loaded) query.set('loaded', params.loaded)
+  const body = await request<AtlasEnvelope<LibraryGroupPage>>(
+    `/api/atlas/libraries?${query.toString()}`,
+  )
+  return unwrapAtlas(body)
+}
+
+export interface LibraryHostItem {
+  hostId: string
+  hostName: string
+  libraryId: string
+  name: string
+  path: string
+  realPath: string
+  category: string
+  packageName: string | null
+  version: string | null
+  loaded: string
+  loadedProcessCount: number | null
+  loadedBy: string[]
+  lastSeenAt: string
+}
+
+export interface LibraryHostPage {
+  key: string
+  name: string
+  packageName: string | null
+  hosts: LibraryHostItem[]
+  total: number
+  truncated: boolean
+}
+
+/** 某个动态库出现在哪些机器上。 */
+export async function getLibraryHosts(key: string): Promise<LibraryHostPage> {
+  const body = await request<AtlasEnvelope<LibraryHostPage>>(
+    `/api/atlas/libraries/hosts?key=${encodeURIComponent(key)}&limit=500`,
+  )
+  return unwrapAtlas(body)
+}
