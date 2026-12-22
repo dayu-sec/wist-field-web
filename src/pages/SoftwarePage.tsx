@@ -20,7 +20,7 @@ import {
   libraryLoadedLabel,
   libraryVersionText,
 } from '../libraryView'
-import { buildSoftwareCloud } from '../softwareCloud'
+import { buildLibraryCloud, buildSoftwareCloud } from '../softwareCloud'
 import {
   Badge,
   Block,
@@ -151,6 +151,11 @@ export function SoftwarePage() {
   )
   // 软件云图：当前筛选结果里按机器数取 Top N，用来快速导航到某个软件。
   const cloud = useMemo(() => buildSoftwareCloud(groups?.software ?? []), [groups])
+  // 动态库名字云：与软件云图同一套口径，已加载的动态库高亮。
+  const libraryCloud = useMemo(
+    () => buildLibraryCloud(libraries?.libraries ?? []),
+    [libraries],
+  )
 
   const loadHosts = useCallback(async () => {
     const value = await getAtlasHosts()
@@ -458,7 +463,10 @@ export function SoftwarePage() {
               )}
             </Card>
           ) : mode === 'by-software' ? (
-            <Card title="按软件看" subtitle={summary}>
+            <Card
+              title={selectedKey ? `运行 ${selectedKey} 的机器` : '按软件看'}
+              subtitle={selectedKey ? summaryForKey(selectedHosts) : summary}
+            >
               <div className="filter-bar filter-bar--software">
                 <div className="filter-field">
                   <label className="field__label" htmlFor="software-search">
@@ -516,6 +524,68 @@ export function SoftwarePage() {
 
               {groups === null ? (
                 <p className="muted">{loading ? '正在读取…' : '尚未读取'}</p>
+              ) : selectedKey ? (
+                <div ref={selectedGroupRef}>
+                  <div style={{ marginBottom: 12 }}>
+                    <button
+                      type="button"
+                      className="button button--ghost button--sm"
+                      onClick={() => {
+                        groupRequest.current += 1
+                        setSelectedKey(null)
+                        setSelectedHosts(null)
+                      }}
+                    >
+                      ← 返回软件列表
+                    </button>
+                  </div>
+                  {selectedHosts?.truncated ? (
+                    <InfoBanner tone="warn">
+                      数据量超过扫描上限，下面可能不是全部机器。
+                    </InfoBanner>
+                  ) : null}
+                  {selectedHosts === null ? (
+                    <p className="muted">正在读取…</p>
+                  ) : selectedHosts.hosts.length === 0 ? (
+                    <Empty
+                      title="没有机器在运行它了"
+                      hint="可能是刚升级/重启，下一轮上报后会自动刷新。"
+                    />
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th>主机</th>
+                            <th>部署位</th>
+                            <th>版本</th>
+                            <th>角色</th>
+                            <th>为什么在名单里</th>
+                            <th>状态</th>
+                            <th>最近观测</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedHosts.hosts.map((item) => (
+                            <tr key={`${item.hostId}:${item.anchorKind}:${item.anchorValue}`}>
+                              <td>{item.hostName}</td>
+                              <td>
+                                <Anchor kind={item.anchorKind} value={item.anchorValue} />
+                              </td>
+                              <td>{versionText(item.version)}</td>
+                              <td>{labelList(item.role, ROLE_LABELS)}</td>
+                              <td>{labelList(item.reason, REASON_LABELS)}</td>
+                              <td>
+                                <StatusBadge status={item.status} />
+                              </td>
+                              <td>{formatRelativeTime(item.lastSeenAt)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
               ) : (
                 <>
                   {groups.truncated ? (
@@ -677,61 +747,12 @@ export function SoftwarePage() {
                 </>
               )}
 
-              {selectedKey ? (
-                <div ref={selectedGroupRef} style={{ marginTop: 16 }}>
-                  <Card title={`运行 ${selectedKey} 的机器`} subtitle={summaryForKey(selectedHosts)}>
-                    {selectedHosts?.truncated ? (
-                      <InfoBanner tone="warn">
-                        数据量超过扫描上限，下面可能不是全部机器。
-                      </InfoBanner>
-                    ) : null}
-                    {selectedHosts === null ? (
-                      <p className="muted">正在读取…</p>
-                    ) : selectedHosts.hosts.length === 0 ? (
-                      <Empty
-                        title="没有机器在运行它了"
-                        hint="可能是刚升级/重启，下一轮上报后会自动刷新。"
-                      />
-                    ) : (
-                      <div className="table-wrap">
-                        <table className="table">
-                          <thead>
-                            <tr>
-                              <th>主机</th>
-                              <th>部署位</th>
-                              <th>版本</th>
-                              <th>角色</th>
-                              <th>为什么在名单里</th>
-                              <th>状态</th>
-                              <th>最近观测</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {selectedHosts.hosts.map((item) => (
-                              <tr key={`${item.hostId}:${item.anchorKind}:${item.anchorValue}`}>
-                                <td>{item.hostName}</td>
-                                <td>
-                                  <Anchor kind={item.anchorKind} value={item.anchorValue} />
-                                </td>
-                                <td>{versionText(item.version)}</td>
-                                <td>{labelList(item.role, ROLE_LABELS)}</td>
-                                <td>{labelList(item.reason, REASON_LABELS)}</td>
-                                <td>
-                                  <StatusBadge status={item.status} />
-                                </td>
-                                <td>{formatRelativeTime(item.lastSeenAt)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </Card>
-                </div>
-              ) : null}
             </Card>
           ) : (
-            <Card title="动态库" subtitle={summary}>
+            <Card
+              title={selectedLibraryKey ? `持有 ${selectedLibraryKey} 的机器` : '动态库'}
+              subtitle={selectedLibraryKey ? summaryForLibraryHosts(selectedLibraryHosts) : summary}
+            >
               <div className="filter-bar filter-bar--software">
                 <div className="filter-field">
                   <label className="field__label" htmlFor="library-search">
@@ -789,6 +810,84 @@ export function SoftwarePage() {
 
               {libraries === null ? (
                 <p className="muted">{loading ? '正在读取…' : '尚未读取'}</p>
+              ) : selectedLibraryKey ? (
+                <div ref={selectedLibraryRef}>
+                  <div style={{ marginBottom: 12 }}>
+                    <button
+                      type="button"
+                      className="button button--ghost button--sm"
+                      onClick={() => {
+                        libraryRequest.current += 1
+                        setSelectedLibraryKey(null)
+                        setSelectedLibraryHosts(null)
+                      }}
+                    >
+                      ← 返回动态库列表
+                    </button>
+                  </div>
+                  {selectedLibraryHosts?.truncated ? (
+                    <InfoBanner tone="warn">
+                      数据量超过扫描上限，下面可能不是全部机器。
+                    </InfoBanner>
+                  ) : null}
+                  {selectedLibraryHosts === null ? (
+                    <p className="muted">正在读取…</p>
+                  ) : selectedLibraryHosts.hosts.length === 0 ? (
+                    <Empty
+                      title="没有机器持有它了"
+                      hint="可能是刚升级/重启，下一轮上报后会自动刷新。"
+                    />
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th>主机</th>
+                            <th>路径</th>
+                            <th>版本</th>
+                            <th>包</th>
+                            <th>加载状态</th>
+                            <th>加载进程</th>
+                            <th>最近观测</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedLibraryHosts.hosts.map((item) => (
+                            <tr key={`${item.hostId}:${item.libraryId}`}>
+                              <td>{item.hostName}</td>
+                              <td>
+                                <Mono>{item.realPath || item.path}</Mono>
+                              </td>
+                              <td>{libraryVersionText(item.version)}</td>
+                              <td>{item.packageName ?? <span className="muted">—</span>}</td>
+                              <td>
+                                <LibraryLoadedBadge loaded={item.loaded} />
+                              </td>
+                              <td>
+                                {item.loadedProcessCount != null ||
+                                item.loadedBy.length > 0 ? (
+                                  <span title={item.loadedBy.join(', ')}>
+                                    {item.loadedProcessCount ?? item.loadedBy.length} 个进程
+                                    {item.loadedBy.length > 0 ? (
+                                      <span className="muted">
+                                        {' '}
+                                        · {item.loadedBy.slice(0, 3).join('、')}
+                                        {item.loadedBy.length > 3 ? '…' : ''}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                ) : (
+                                  <span className="muted">—</span>
+                                )}
+                              </td>
+                              <td>{formatRelativeTime(item.lastSeenAt)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
               ) : (
                 <>
                   {libraries.truncated ? (
@@ -815,11 +914,63 @@ export function SoftwarePage() {
                       }
                     />
                   ) : (
-                    <div className="table-wrap">
-                      <table className="table">
-                        <thead>
-                          <tr>
-                            <th>动态库</th>
+                    <>
+                      {libraryCloud.items.length > 0 ? (
+                        <div
+                          className="software-cloud"
+                          role="group"
+                          aria-label="动态库云图"
+                        >
+                          <div className="software-cloud__head">
+                            <span className="software-cloud__title">动态库云图</span>
+                            <span className="software-cloud__hint">
+                              字号随机器数放大 · 绿色 = 有机器已加载 · 点击查看持有机器
+                              {libraryCloud.hiddenCount > 0
+                                ? ` · 显示前 ${libraryCloud.items.length} 个（其余 ${libraryCloud.hiddenCount} 个见下方列表）`
+                                : ''}
+                            </span>
+                          </div>
+                          <div className="software-cloud__stage">
+                            {libraryCloud.items.map((item) => (
+                              <button
+                                key={item.key}
+                                type="button"
+                                className={`software-cloud__item software-cloud__item--s${item.size}${
+                                  item.loaded ? ' software-cloud__item--loaded' : ''
+                                }${
+                                  selectedLibraryKey === item.key
+                                    ? ' software-cloud__item--selected'
+                                    : ''
+                                }`}
+                                title={`${item.label} · ${item.hostCount} 台机器${
+                                  item.loadedHostCount > 0
+                                    ? ` · 已加载 ${item.loadedHostCount} 台`
+                                    : ''
+                                }${
+                                  item.packageName && item.packageName !== item.label
+                                    ? ` · ${item.packageName}`
+                                    : ''
+                                } · ${item.versionCount} 个版本`}
+                                aria-label={`${item.label}，${item.hostCount} 台机器${
+                                  item.loadedHostCount > 0
+                                    ? `，已加载 ${item.loadedHostCount} 台`
+                                    : ''
+                                }，${item.versionCount} 个版本`}
+                                aria-pressed={selectedLibraryKey === item.key}
+                                onClick={() => void openLibrary(item.key)}
+                              >
+                                <span className="software-cloud__label">{item.label}</span>
+                                <span className="software-cloud__count">{item.hostCount}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>动态库</th>
                             <th>分类</th>
                             <th>版本分布</th>
                             <th className="table__num">机器数</th>
@@ -915,83 +1066,12 @@ export function SoftwarePage() {
                             )
                           })}
                         </tbody>
-                      </table>
-                    </div>
-                  )}
-                </>
-              )}
-
-              {selectedLibraryKey ? (
-                <div ref={selectedLibraryRef} style={{ marginTop: 16 }}>
-                  <Card
-                    title={`持有 ${selectedLibraryKey} 的机器`}
-                    subtitle={summaryForLibraryHosts(selectedLibraryHosts)}
-                  >
-                    {selectedLibraryHosts?.truncated ? (
-                      <InfoBanner tone="warn">
-                        数据量超过扫描上限，下面可能不是全部机器。
-                      </InfoBanner>
-                    ) : null}
-                    {selectedLibraryHosts === null ? (
-                      <p className="muted">正在读取…</p>
-                    ) : selectedLibraryHosts.hosts.length === 0 ? (
-                      <Empty
-                        title="没有机器持有它了"
-                        hint="可能是刚升级/重启，下一轮上报后会自动刷新。"
-                      />
-                    ) : (
-                      <div className="table-wrap">
-                        <table className="table">
-                          <thead>
-                            <tr>
-                              <th>主机</th>
-                              <th>路径</th>
-                              <th>版本</th>
-                              <th>包</th>
-                              <th>加载状态</th>
-                              <th>加载进程</th>
-                              <th>最近观测</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {selectedLibraryHosts.hosts.map((item) => (
-                              <tr key={`${item.hostId}:${item.libraryId}`}>
-                                <td>{item.hostName}</td>
-                                <td>
-                                  <Mono>{item.realPath || item.path}</Mono>
-                                </td>
-                                <td>{libraryVersionText(item.version)}</td>
-                                <td>{item.packageName ?? <span className="muted">—</span>}</td>
-                                <td>
-                                  <LibraryLoadedBadge loaded={item.loaded} />
-                                </td>
-                                <td>
-                                  {item.loadedProcessCount != null ||
-                                  item.loadedBy.length > 0 ? (
-                                    <span title={item.loadedBy.join(', ')}>
-                                      {item.loadedProcessCount ?? item.loadedBy.length} 个进程
-                                      {item.loadedBy.length > 0 ? (
-                                        <span className="muted">
-                                          {' '}
-                                          · {item.loadedBy.slice(0, 3).join('、')}
-                                          {item.loadedBy.length > 3 ? '…' : ''}
-                                        </span>
-                                      ) : null}
-                                    </span>
-                                  ) : (
-                                    <span className="muted">—</span>
-                                  )}
-                                </td>
-                                <td>{formatRelativeTime(item.lastSeenAt)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
                         </table>
                       </div>
+                      </>
                     )}
-                  </Card>
-                </div>
-              ) : null}
+                </>
+              )}
             </Card>
           )}
         </div>

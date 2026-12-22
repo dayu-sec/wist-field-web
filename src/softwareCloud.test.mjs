@@ -5,13 +5,27 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { buildSoftwareCloud, SOFTWARE_CLOUD_LIMIT } from './softwareCloud.ts'
+import {
+  buildLibraryCloud,
+  buildSoftwareCloud,
+  SOFTWARE_CLOUD_LIMIT,
+} from './softwareCloud.ts'
 
 const group = (overrides = {}) => ({
   key: 'nginx',
   packageName: 'nginx',
   hostCount: 1,
   exposedHostCount: 0,
+  versions: [],
+  ...overrides,
+})
+
+const library = (overrides = {}) => ({
+  key: 'libssl.so.3',
+  name: 'libssl.so.3',
+  packageName: 'libssl3t64',
+  hostCount: 1,
+  loadedHostCount: 0,
   versions: [],
   ...overrides,
 })
@@ -119,6 +133,43 @@ test('同机器数按字节序排序，分隔符顺序不随 locale 变化', () 
     cloud.items.map((item) => item.key),
     ['a-b', 'a.b', 'a_b'],
   )
+})
+
+test('动态库名字云：按机器数排序、库名优先、已加载高亮与版本数', () => {
+  const cloud = buildLibraryCloud([
+    library({ key: 'libssl.so.3', name: 'libssl.so.3', hostCount: 7, loadedHostCount: 5 }),
+    library({ key: 'libz.so.1', name: '  ', packageName: 'zlib1g', hostCount: 2 }),
+    library({ key: 'libpng.so.16', name: 'libpng.so.16', hostCount: 2, loadedHostCount: 0 }),
+    library({ key: 'empty', name: 'empty', hostCount: 0 }),
+  ])
+  assert.deepEqual(
+    cloud.items.map((item) => [item.key, item.label, item.hostCount]),
+    [
+      ['libssl.so.3', 'libssl.so.3', 7],
+      ['libpng.so.16', 'libpng.so.16', 2],
+      ['libz.so.1', 'zlib1g', 2],
+    ],
+  )
+  const ssl = cloud.items.find((item) => item.key === 'libssl.so.3')
+  const png = cloud.items.find((item) => item.key === 'libpng.so.16')
+  assert.equal(ssl.loaded, true)
+  assert.equal(ssl.loadedHostCount, 5)
+  assert.equal(ssl.size, 5)
+  assert.equal(png.loaded, false)
+  assert.equal(cloud.hiddenCount, 0)
+})
+
+test('动态库名字云：按 limit 截断并如实给出 hiddenCount', () => {
+  const groups = Array.from({ length: 5 }, (_, index) =>
+    library({ key: `lib-${index}`, name: `lib-${index}.so.1`, hostCount: 5 - index }),
+  )
+  const cloud = buildLibraryCloud(groups, 2)
+  assert.deepEqual(
+    cloud.items.map((item) => item.key),
+    ['lib-0', 'lib-1'],
+  )
+  assert.equal(cloud.hiddenCount, 3)
+  assert.equal(cloud.maxHostCount, 5)
 })
 
 test('limit 为 0 或负数时不返回条目但如实统计 hiddenCount，且不改入参', () => {
