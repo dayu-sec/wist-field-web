@@ -5667,3 +5667,124 @@ button.interconnect-topo__detail-row:hover {
     max-height: none;
   }
 }
+
+/* 软件资产：按软件看的软件云图。
+   字号 = 机器数分档；金色 = 有对外服务；点击当作导航入口。 */
+.software-cloud {
+  margin-bottom: 14px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.software-cloud__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+}
+
+.software-cloud__title {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.software-cloud__hint {
+  color: var(--text-4);
+  font-size: 11.5px;
+}
+
+.software-cloud__stage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 8px;
+}
+
+.software-cloud__item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--overlay-soft);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    color 0.15s,
+    background 0.15s,
+    border-color 0.15s,
+    transform 0.15s;
+}
+
+.software-cloud__item:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+  transform: translateY(-1px);
+}
+
+.software-cloud__item:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: 1px;
+}
+
+.software-cloud__item--exposed {
+  color: var(--warn);
+}
+
+.software-cloud__item--exposed:hover {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.software-cloud__item--selected {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.software-cloud__item--s1 {
+  font-size: 12px;
+}
+
+.software-cloud__item--s2 {
+  font-size: 13.5px;
+}
+
+.software-cloud__item--s3 {
+  font-size: 15.5px;
+}
+
+.software-cloud__item--s4 {
+  font-size: 18.5px;
+  font-weight: 500;
+}
+
+.software-cloud__item--s5 {
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.software-cloud__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.software-cloud__count {
+  color: var(--text-4);
+  font-family: var(--font);
+  font-size: 0.7em;
+  font-variant-numeric: tabular-nums;
+}

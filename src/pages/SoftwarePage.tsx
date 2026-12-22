@@ -11,6 +11,7 @@ import {
   type SoftwareHostPage,
 } from '../api'
 import { formatRelativeTime } from '../format'
+import { buildSoftwareCloud } from '../softwareCloud'
 import {
   Badge,
   Block,
@@ -118,6 +119,7 @@ export function SoftwarePage() {
   const groupRequest = useRef(0)
   // 主机视图同理：快速切换主机时，上一台机器的慢响应不能盖掉当前这台。
   const hostRequest = useRef(0)
+  const selectedGroupRef = useRef<HTMLDivElement | null>(null)
 
   const liveHosts = useMemo(() => (hosts ?? []).filter((host) => !host.stale), [hosts])
   // 空态要说清「从没上报」还是「上报了但没有值得管的」：判据是这台主机有没有库存观测。
@@ -125,6 +127,8 @@ export function SoftwarePage() {
     () => (hosts ?? []).find((host) => host.id === hostId) ?? null,
     [hosts, hostId],
   )
+  // 软件云图：当前筛选结果里按机器数取 Top N，用来快速导航到某个软件。
+  const cloud = useMemo(() => buildSoftwareCloud(groups?.software ?? []), [groups])
 
   const loadHosts = useCallback(async () => {
     const value = await getAtlasHosts()
@@ -227,6 +231,12 @@ export function SoftwarePage() {
       if (requestId === groupRequest.current) setError(errorText(err))
     }
   }, [])
+
+  // 从云图 / 列表点开一个软件后，把机器列表滚进视野（导航入口不必再手动找）。
+  useEffect(() => {
+    if (!selectedKey) return
+    selectedGroupRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }, [selectedKey])
 
   const summary =
     mode === 'by-host'
@@ -456,84 +466,138 @@ export function SoftwarePage() {
                       }
                     />
                   ) : (
-                    <div className="table-wrap">
-                      <table className="table">
-                        <thead>
-                          <tr>
-                            <th>软件</th>
-                            <th>版本分布</th>
-                            <th className="table__num">机器数</th>
-                            <th className="table__num">对外</th>
-                            <th>最近观测</th>
-                            <th />
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {groups.software.map((item) => (
-                            <tr key={item.key}>
-                              <td>
-                                <Mono>{item.packageName ?? item.key}</Mono>
-                                {item.productId && item.productId !== item.key ? (
-                                  <span className="muted"> {item.productId}</span>
-                                ) : null}
-                              </td>
-                              <td>
-                                {item.versions.length === 0 ? (
-                                  <span className="muted">—</span>
-                                ) : (
-                                  <span
-                                    className="chips chips--bounded"
-                                    title={item.versions
-                                      .map(
-                                        (entry) =>
-                                          `${versionText(entry.version)} × ${entry.hostCount}`,
-                                      )
-                                      .join(' · ')}
-                                  >
-                                    {item.versions.slice(0, 3).map((entry, index) => (
-                                      <span
-                                        className="chip"
-                                        key={`${entry.version ?? 'none'}-${index}`}
-                                      >
-                                        {versionText(entry.version)} ×{' '}
-                                        <strong>{entry.hostCount}</strong>
-                                      </span>
-                                    ))}
-                                    {item.versions.length > 3 ? (
-                                      <span className="chip">+{item.versions.length - 3}</span>
-                                    ) : null}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="table__num">{item.hostCount}</td>
-                              <td className="table__num">
-                                {item.exposedHostCount > 0 ? (
-                                  <Badge tone="amber">{item.exposedHostCount} 台</Badge>
-                                ) : (
-                                  <span className="muted">—</span>
-                                )}
-                              </td>
-                              <td>{formatRelativeTime(item.lastSeenAt)}</td>
-                              <td>
-                                <button
-                                  type="button"
-                                  className="button button--ghost button--sm"
-                                  onClick={() => void openGroup(item.key)}
-                                >
-                                  查看机器
-                                </button>
-                              </td>
+                    <>
+                      {cloud.items.length > 0 ? (
+                        <div
+                          className="software-cloud"
+                          role="group"
+                          aria-label="软件云图"
+                        >
+                          <div className="software-cloud__head">
+                            <span className="software-cloud__title">软件云图</span>
+                            <span className="software-cloud__hint">
+                              字号随机器数放大 · 金色 = 有对外服务 · 点击查看运行机器
+                              {cloud.hiddenCount > 0
+                                ? ` · 显示前 ${cloud.items.length} 个（其余 ${cloud.hiddenCount} 个见下方列表）`
+                                : ''}
+                            </span>
+                          </div>
+                          <div className="software-cloud__stage">
+                            {cloud.items.map((item) => (
+                              <button
+                                key={item.key}
+                                type="button"
+                                className={`software-cloud__item software-cloud__item--s${item.size}${
+                                  item.exposed ? ' software-cloud__item--exposed' : ''
+                                }${
+                                  selectedKey === item.key
+                                    ? ' software-cloud__item--selected'
+                                    : ''
+                                }`}
+                                title={`${item.label} · ${item.hostCount} 台机器${
+                                  item.exposedHostCount > 0
+                                    ? ` · 对外 ${item.exposedHostCount} 台`
+                                    : ''
+                                } · ${item.versionCount} 个版本`}
+                                aria-label={`${item.label}，${item.hostCount} 台机器${
+                                  item.exposedHostCount > 0
+                                    ? `，对外 ${item.exposedHostCount} 台`
+                                    : ''
+                                }，${item.versionCount} 个版本`}
+                                aria-pressed={selectedKey === item.key}
+                                onClick={() => void openGroup(item.key)}
+                              >
+                                <span className="software-cloud__label">{item.label}</span>
+                                <span className="software-cloud__count">{item.hostCount}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>软件</th>
+                              <th>版本分布</th>
+                              <th className="table__num">机器数</th>
+                              <th className="table__num">对外</th>
+                              <th>最近观测</th>
+                              <th />
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                          </thead>
+                          <tbody>
+                            {groups.software.map((item) => (
+                              <tr
+                                key={item.key}
+                                className={
+                                  selectedKey === item.key ? 'table__row--selected' : undefined
+                                }
+                              >
+                                <td>
+                                  <Mono>{item.packageName ?? item.key}</Mono>
+                                  {item.productId && item.productId !== item.key ? (
+                                    <span className="muted"> {item.productId}</span>
+                                  ) : null}
+                                </td>
+                                <td>
+                                  {item.versions.length === 0 ? (
+                                    <span className="muted">—</span>
+                                  ) : (
+                                    <span
+                                      className="chips chips--bounded"
+                                      title={item.versions
+                                        .map(
+                                          (entry) =>
+                                            `${versionText(entry.version)} × ${entry.hostCount}`,
+                                        )
+                                        .join(' · ')}
+                                    >
+                                      {item.versions.slice(0, 3).map((entry, index) => (
+                                        <span
+                                          className="chip"
+                                          key={`${entry.version ?? 'none'}-${index}`}
+                                        >
+                                          {versionText(entry.version)} ×{' '}
+                                          <strong>{entry.hostCount}</strong>
+                                        </span>
+                                      ))}
+                                      {item.versions.length > 3 ? (
+                                        <span className="chip">+{item.versions.length - 3}</span>
+                                      ) : null}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="table__num">{item.hostCount}</td>
+                                <td className="table__num">
+                                  {item.exposedHostCount > 0 ? (
+                                    <Badge tone="amber">{item.exposedHostCount} 台</Badge>
+                                  ) : (
+                                    <span className="muted">—</span>
+                                  )}
+                                </td>
+                                <td>{formatRelativeTime(item.lastSeenAt)}</td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    className="button button--ghost button--sm"
+                                    onClick={() => void openGroup(item.key)}
+                                  >
+                                    查看机器
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
                   )}
                 </>
               )}
 
               {selectedKey ? (
-                <div style={{ marginTop: 16 }}>
+                <div ref={selectedGroupRef} style={{ marginTop: 16 }}>
                   <Card title={`运行 ${selectedKey} 的机器`} subtitle={summaryForKey(selectedHosts)}>
                     {selectedHosts?.truncated ? (
                       <InfoBanner tone="warn">
