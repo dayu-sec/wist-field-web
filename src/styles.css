@@ -4799,3 +4799,871 @@ a:focus-visible {
     margin-left: 0;
   }
 }
+
+/* ============================================================================
+ * 云网络拓扑：VPC 富视图 + 互联拓扑
+ *
+ * 画布节点只用宿主 token（--info 蓝 = VPC、--accent 紫 = 子网、--ok 绿 = 主机、
+ * --warn 黄 = EIP / 跨账号）。颜色只承担分类，不承担装饰。
+ * 连线 / 卡片 / 侧栏明细沿用页面设计规格（圆角 6–12、字号 10–12、4 的倍数间距）。
+ * ========================================================================== */
+
+.cloud-topo {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.cloud-topo__legend,
+.interconnect-topo__legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.cloud-topo__legend-item,
+.interconnect-topo__legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cloud-topo__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.cloud-topo__dot--eip {
+  background: var(--warn);
+}
+
+.cloud-topo__dot--wan {
+  background: var(--info);
+}
+
+.cloud-topo__dot--eni {
+  background: var(--ok);
+}
+
+.cloud-topo__dot--nat {
+  background: var(--accent);
+}
+
+.cloud-topo__body {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.cloud-topo__scroll {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.cloud-topo__inner {
+  position: relative;
+  margin: 0 auto;
+}
+
+.cloud-topo__frame {
+  position: relative;
+}
+
+/* ---- VPC 框 ---- */
+.cloud-topo__domain {
+  position: absolute;
+  border: 2px dashed var(--info);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--info-soft) 70%, transparent);
+}
+
+.cloud-topo__domain-head {
+  position: absolute;
+  top: 6px;
+  right: 12px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.cloud-topo__box-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+.cloud-topo__box-icon--domain {
+  background: var(--info);
+  color: var(--surface);
+}
+
+.cloud-topo__domain-name {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.cloud-topo__domain-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+/* ---- 子网泳道 ---- */
+.cloud-topo__segment {
+  position: absolute;
+  border: 1px solid var(--accent-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
+}
+
+.cloud-topo__segment-head {
+  position: absolute;
+  top: 4px;
+  right: 10px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.cloud-topo__seg-name {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.cloud-topo__seg-name--link {
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 2px;
+}
+
+.cloud-topo__seg-name--link:hover {
+  text-decoration-color: var(--accent);
+}
+
+.cloud-topo__seg-meta {
+  flex-shrink: 0;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+/* ---- 通用小徽标 ---- */
+.cloud-topo__chip {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  max-width: 190px;
+  padding: 0 6px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--overlay-soft);
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-topo__chip--acl {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.cloud-topo__chip--nat {
+  border-color: color-mix(in srgb, var(--info) 38%, transparent);
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.cloud-topo__chip--eni {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.cloud-topo__chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+/* ---- 主机卡 ---- */
+.cloud-topo__host {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 6px;
+  overflow: hidden;
+  border: 1px solid var(--ok-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  text-align: left;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.cloud-topo__host:hover {
+  border-color: var(--accent-border);
+}
+
+.cloud-topo__host.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cloud-topo__host-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cloud-topo__host-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 1px;
+  border-radius: 4px;
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.cloud-topo__host-name {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-topo__host-ip {
+  overflow: hidden;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-topo__host-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  color: var(--text-4);
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+
+/* ---- 统一公网地址 ---- */
+.cloud-topo__pa {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 0 4px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.cloud-topo__pa--compact {
+  line-height: 13px;
+}
+
+.cloud-topo__pa--eip {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.cloud-topo__pa--wan_ip {
+  border-color: color-mix(in srgb, var(--info) 38%, transparent);
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.cloud-topo__pa--eni_public_ip {
+  border-color: var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.cloud-topo__pa--nat_public_ip {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.cloud-topo__pa--unknown {
+  background: var(--overlay-soft);
+  color: var(--text-3);
+}
+
+.cloud-topo__pa-kind {
+  flex-shrink: 0;
+  font-family: var(--font);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.cloud-topo__pa-addr,
+.cloud-topo__host-meta > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-topo__pa-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+}
+
+.cloud-topo__pa-row + .cloud-topo__pa-row {
+  border-top: 1px dashed var(--border);
+}
+
+/* ---- 空子网摘要 ---- */
+.cloud-topo__empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--text-4);
+  font-size: 11px;
+}
+
+.cloud-topo__empty-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.cloud-topo__empty-item {
+  overflow: hidden;
+  max-width: 240px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- 侧栏明细 ---- */
+.cloud-topo__detail {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 10px;
+  width: 300px;
+  max-height: 720px;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.cloud-topo__detail-head,
+.interconnect-topo__detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cloud-topo__detail-name,
+.interconnect-topo__detail-name {
+  display: block;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.cloud-topo__detail-sub,
+.interconnect-topo__detail-sub {
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  word-break: break-word;
+}
+
+.cloud-topo__detail-kv,
+.interconnect-topo__detail-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 10px;
+  font-size: 11.5px;
+}
+
+.cloud-topo__detail-kv > span:nth-child(odd),
+.interconnect-topo__detail-grid > span:nth-child(odd) {
+  color: var(--text-4);
+  white-space: nowrap;
+}
+
+.cloud-topo__detail-kv > span:nth-child(even),
+.interconnect-topo__detail-grid > span:nth-child(even) {
+  color: var(--text-2);
+  word-break: break-word;
+}
+
+.cloud-topo__detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.cloud-topo__detail-title {
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.cloud-topo__muted,
+.interconnect-topo__muted {
+  color: var(--text-4);
+  font-size: 11px;
+}
+
+.cloud-topo__eni-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cloud-topo__eni {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+}
+
+.cloud-topo__eni-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.cloud-topo__eni-meta {
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  word-break: break-all;
+}
+
+/* ---- 互联拓扑 ---- */
+.interconnect-topo {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.interconnect-topo__line {
+  width: 22px;
+  height: 0;
+  border-top: 2px solid var(--info);
+}
+
+.interconnect-topo__line--cross {
+  border-top: 2px dashed var(--warn);
+}
+
+.interconnect-topo__line--ccn {
+  border-top: 2px dotted var(--accent);
+}
+
+.interconnect-topo__box {
+  width: 16px;
+  height: 11px;
+  border: 1px solid var(--info);
+  border-radius: 3px;
+  background: var(--surface);
+}
+
+.interconnect-topo__box--external {
+  border: 1px dashed var(--warn-border);
+  background: var(--overlay-soft);
+}
+
+.interconnect-topo__scroll {
+  max-height: 640px;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.interconnect-topo__canvas {
+  position: relative;
+  margin: 0 auto;
+}
+
+.interconnect-topo__group {
+  position: absolute;
+  z-index: 1;
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  background: var(--overlay-soft);
+}
+
+.interconnect-topo__group-head {
+  position: absolute;
+  top: 5px;
+  right: 10px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.interconnect-topo__group-region {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.interconnect-topo__group-account {
+  flex-shrink: 0;
+  color: var(--text-4);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.interconnect-topo__edges {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.interconnect-topo__edge {
+  fill: none;
+  stroke: var(--info);
+  stroke-width: 1.4;
+  opacity: 0.65;
+  transition: opacity 0.15s ease, stroke-width 0.15s ease;
+}
+
+.interconnect-topo__edge--peering_cross {
+  stroke: var(--warn);
+  stroke-dasharray: 5 3;
+}
+
+.interconnect-topo__edge--ccn {
+  stroke: var(--accent);
+  stroke-dasharray: 2 4;
+  stroke-width: 1.2;
+}
+
+.interconnect-topo__edge.is-active {
+  stroke-width: 2;
+  opacity: 1;
+}
+
+.interconnect-topo__edge.is-dimmed {
+  opacity: 0.12;
+}
+
+.interconnect-topo__edge-label {
+  position: absolute;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 140px;
+  padding: 0 6px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+
+.interconnect-topo__edge-label.is-active {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.interconnect-topo__edge-label.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.interconnect-topo__edge-label--cross {
+  border-color: var(--warn-border);
+  color: var(--warn);
+}
+
+.interconnect-topo__edge-label.is-active {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.interconnect-topo__edge-label--cross.is-active {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.interconnect-topo__edge-dot {
+  flex-shrink: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.interconnect-topo__edge-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.interconnect-topo__node {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  overflow: hidden;
+  border: 1px solid var(--info);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  text-align: left;
+  transition: opacity 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.interconnect-topo__node:hover {
+  border-color: var(--accent);
+}
+
+.interconnect-topo__node--external {
+  border: 1px dashed var(--warn-border);
+  background: var(--overlay-soft);
+}
+
+.interconnect-topo__node--default {
+  opacity: 0.8;
+}
+
+.interconnect-topo__node--ccn {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.interconnect-topo__node.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.interconnect-topo__node.is-dimmed {
+  opacity: 0.35;
+}
+
+.interconnect-topo__node-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.interconnect-topo__node-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  color: var(--info);
+}
+
+.interconnect-topo__node--ccn .interconnect-topo__node-icon {
+  color: var(--accent);
+}
+
+.interconnect-topo__node--external .interconnect-topo__node-icon {
+  color: var(--warn);
+}
+
+.interconnect-topo__node-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.interconnect-topo__tag {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-4);
+  font-size: 9px;
+  line-height: 14px;
+}
+
+.interconnect-topo__tag--external {
+  border-color: var(--warn-border);
+  color: var(--warn);
+}
+
+.interconnect-topo__tag--ccn {
+  border-color: var(--accent-border);
+  color: var(--accent-strong);
+}
+
+.interconnect-topo__node-sub {
+  overflow: hidden;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.interconnect-topo__node-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  color: var(--text-4);
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+
+.interconnect-topo__mono {
+  font-family: var(--font-mono);
+}
+
+.interconnect-topo__detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.interconnect-topo__detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.interconnect-topo__detail-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  text-align: left;
+}
+
+button.interconnect-topo__detail-row:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.interconnect-topo__detail-row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.interconnect-topo__detail-row-sub {
+  color: var(--text-3);
+  font-size: 10.5px;
+  word-break: break-word;
+}
+
+@media (max-width: 1080px) {
+  .cloud-topo__body {
+    flex-direction: column;
+  }
+
+  .cloud-topo__detail {
+    width: 100%;
+    max-height: none;
+  }
+}

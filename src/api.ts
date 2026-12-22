@@ -1124,6 +1124,295 @@ export async function getPublicIps(): Promise<PublicIpItem[]> {
 }
 
 // ---------------------------------------------------------------------------
+// 第一梯队云网络对象（atlas v2）
+//
+// 字段名与 atlas 的 V2 DTO 保持 snake_case，不做二次映射 —— 这样文档、接口和页面
+// 永远只有一套名字；变更时由 OpenAPI/字段检查先暴露出来。
+// 所有列表走 cursor 分页，前端按需拉完（单页 500，足够覆盖第一梯队的规模护栏）。
+// ---------------------------------------------------------------------------
+
+export interface AtlasV2RulesState {
+  state: string
+  parts?: Record<string, string>
+}
+
+export interface AtlasV2Identity {
+  resource_id: string
+  src_resource_id: string
+  resource_type: string
+  resource_name: string
+  cloud_account: string | null
+  region: string | null
+  zone: string | null
+  status: string | null
+  first_seen_at: string
+  last_seen_at: string
+  updated_at: string
+  deleted: boolean
+  deleted_at: string | null
+  rules_state: AtlasV2RulesState
+}
+
+export interface V2CloudTag {
+  key: string
+  value: string
+}
+
+export interface V2NetworkInterfacePrivateIp {
+  address: string
+  is_primary?: boolean | null
+  public_ip_address?: string | null
+}
+
+export interface V2NetworkInterface extends AtlasV2Identity {
+  external_ref: string
+  vpc_external_ref: string | null
+  network_domain_id: string | null
+  subnet_external_ref: string | null
+  network_segment_id: string | null
+  network_segment_name?: string | null
+  attached_instance_external_ref: string | null
+  attached_host_id: string | null
+  attached_host_name?: string | null
+  mac_address: string | null
+  is_primary: boolean | null
+  region_name: string | null
+  description: string | null
+  created_time: string | null
+  tags?: V2CloudTag[] | null
+  private_ips: V2NetworkInterfacePrivateIp[]
+  ipv6_addresses: string[]
+  security_group_external_refs: string[]
+  security_group_ids: string[]
+  security_group_names?: string[]
+}
+
+export interface V2VpcPeering extends AtlasV2Identity {
+  external_ref: string
+  vpc_external_ref: string | null
+  vpc_account_external_id: string | null
+  vpc_region: string | null
+  peer_vpc_external_ref: string | null
+  peer_account_external_id: string | null
+  peer_region: string | null
+  local_domain_id: string | null
+  peer_domain_id: string | null
+  bandwidth_mbps: number | null
+  description: string | null
+  created_time: string | null
+}
+
+export interface V2CloudNetworkAttachment {
+  attachment_id: string
+  external_ref: string
+  instance_type: string
+  instance_external_ref: string
+  instance_name: string | null
+  instance_region: string | null
+  instance_account_external_id: string | null
+  status: string | null
+  target_resource_type: string | null
+  target_resource_id: string | null
+  valid_from: string
+}
+
+export interface V2CloudNetwork extends AtlasV2Identity {
+  external_ref: string
+  owner_account_external_id: string | null
+  bandwidth_mode: string | null
+  route_mode: string | null
+  description: string | null
+  created_time: string | null
+  tags?: V2CloudTag[] | null
+  attachments: V2CloudNetworkAttachment[]
+}
+
+export interface V2SecurityGroupBinding {
+  binding_id: string
+  target_resource_type: string
+  target_resource_id: string | null
+  target_external_ref: string
+  observed_at: string
+  valid_from: string
+}
+
+export interface V2SecurityGroup extends AtlasV2Identity {
+  external_ref: string
+  description: string | null
+  region_name: string | null
+  resource_group_external_ref: string | null
+  created_time: string | null
+  tags?: V2CloudTag[] | null
+  bindings: V2SecurityGroupBinding[]
+}
+
+export interface V2NatGateway extends AtlasV2Identity {
+  external_ref: string
+  vpc_external_ref: string | null
+  network_domain_id: string | null
+  region_name: string | null
+  nat_type: string | null
+  spec: string | null
+  bandwidth_mbps: number | null
+  public_ip_addresses: string[]
+  security_group_external_refs: string[]
+  description: string | null
+  created_time: string | null
+  tags?: V2CloudTag[] | null
+}
+
+export interface V2NetworkAclSegment {
+  network_segment_id: string
+  external_ref: string | null
+  name: string
+  cidr: string | null
+}
+
+export interface V2NetworkAclAssociation {
+  association_id: string
+  network_segment_id: string
+  segment: V2NetworkAclSegment | null
+  valid_from: string
+}
+
+export interface V2NetworkAcl extends AtlasV2Identity {
+  external_ref: string
+  vpc_external_ref: string | null
+  network_domain_id: string | null
+  region_name: string | null
+  reported_subnet_external_refs: string[]
+  description: string | null
+  created_time: string | null
+  tags?: V2CloudTag[] | null
+  associations: V2NetworkAclAssociation[]
+}
+
+export interface V2PublicAddressBinding {
+  binding_id: string
+  target_resource_type: string
+  target_resource_id: string | null
+  target_external_ref: string
+  target_private_address: string | null
+  observed_at: string
+  valid_from: string
+}
+
+export interface V2PublicAddress extends AtlasV2Identity {
+  identity_key: string
+  external_ref: string | null
+  address: string
+  address_kind: string
+  address_family: string
+  reported_status: string | null
+  provider: string | null
+  charge_type: string | null
+  bandwidth_mbps: number | null
+  created_time: string | null
+  tags?: V2CloudTag[] | null
+  binding: V2PublicAddressBinding | null
+}
+
+interface AtlasV2Page<T> {
+  items: T[]
+  next_cursor: string | null
+}
+
+async function getAtlasV2All<T>(path: string): Promise<T[]> {
+  const items: T[] = []
+  let cursor: string | null = null
+  for (let page = 0; page < 100; page += 1) {
+    const params = new URLSearchParams({ limit: '500' })
+    if (cursor) params.set('cursor', cursor)
+    const body = await request<AtlasEnvelope<AtlasV2Page<T>>>(
+      `${path}?${params.toString()}`,
+    )
+    const data = unwrapAtlas(body)
+    items.push(...data.items)
+    if (!data.next_cursor) return items
+    cursor = data.next_cursor
+  }
+  throw new ApiError(0, 'pagination_limit', 'atlas v2 分页超过上限')
+}
+
+export function getV2NetworkInterfaces(): Promise<V2NetworkInterface[]> {
+  return getAtlasV2All('/api/atlas/v2/network-interfaces')
+}
+
+export function getV2VpcPeerings(): Promise<V2VpcPeering[]> {
+  return getAtlasV2All('/api/atlas/v2/vpc-peerings')
+}
+
+export function getV2CloudNetworks(): Promise<V2CloudNetwork[]> {
+  return getAtlasV2All('/api/atlas/v2/cloud-networks')
+}
+
+export function getV2SecurityGroups(): Promise<V2SecurityGroup[]> {
+  return getAtlasV2All('/api/atlas/v2/security-groups')
+}
+
+export function getV2NatGateways(): Promise<V2NatGateway[]> {
+  return getAtlasV2All('/api/atlas/v2/nat-gateways')
+}
+
+export function getV2NetworkAcls(): Promise<V2NetworkAcl[]> {
+  return getAtlasV2All('/api/atlas/v2/network-acls')
+}
+
+export function getV2PublicAddresses(): Promise<V2PublicAddress[]> {
+  return getAtlasV2All('/api/atlas/v2/public-addresses')
+}
+
+// ---------------------------------------------------------------------------
+// V2 拓扑图（单 VPC / 云互联）
+// ---------------------------------------------------------------------------
+//
+// 节点 id 带类型前缀（`host:<uuid>` / `network_segment:<uuid>` / `network_domain:external:<vpc-id>`）；
+// `resource_id` 只有已入库对象才有，外部 stub（对端 VPC 未纳管）为 null。
+// 边的方向以服务端为准，节点/边类型由 `resource_type` / `edge_type` 区分。
+
+export interface V2TopologyNode {
+  id: string
+  resource_type: string
+  resource_id: string | null
+  label: string
+  cloud_account: string | null
+  region: string | null
+  zone: string | null
+  status: string | null
+  properties: Record<string, unknown>
+}
+
+export interface V2TopologyEdge {
+  id: string
+  edge_type: string
+  source: string
+  target: string
+  label: string | null
+  properties?: Record<string, unknown>
+}
+
+export interface V2TopologyGraph {
+  nodes: V2TopologyNode[]
+  edges: V2TopologyEdge[]
+}
+
+/** 单个网络域（VPC）的 v2 拓扑：主机 / 子网 / 网卡 / 安全组 / NAT / ACL / 统一公网地址。 */
+export async function getV2NetworkDomainTopology(domainId: string): Promise<V2TopologyGraph> {
+  const body = await request<AtlasEnvelope<V2TopologyGraph>>(
+    `/api/atlas/v2/topology/network-domain/${encodeURIComponent(domainId)}`,
+  )
+  return unwrapAtlas(body)
+}
+
+/** 云互联拓扑：VPC ↔ 对等连接 ↔ 对端 VPC，以及云联网挂载关系。 */
+export async function getV2CloudNetworkTopology(): Promise<V2TopologyGraph> {
+  const body = await request<AtlasEnvelope<V2TopologyGraph>>(
+    '/api/atlas/v2/topology/cloud-network',
+  )
+  return unwrapAtlas(body)
+}
+
+// ---------------------------------------------------------------------------
 // 业务单元（归属维度）
 //
 // 与业务域（架构树）正交：业务单元回答「这笔资源算谁的账」。

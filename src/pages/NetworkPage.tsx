@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { HostProcessTopologyGraph } from '@dayu-sec/wist-atlas-graph'
-// 只引 VPC 图这一支：`/ui` 桶入口会带上 cytoscape，把拓扑页的懒加载拆坏。
-import NetworkDomainDiagram from '@dayu-sec/wist-atlas-graph/network-domain'
-import '@dayu-sec/wist-atlas-graph/styles.css'
 import {
   ApiError,
   NETWORK_LAYERS,
@@ -10,14 +7,46 @@ import {
   getNetworkDomains,
   getNetworkDomainTopology,
   getPublicIps,
+  getV2CloudNetworkTopology,
+  getV2CloudNetworks,
+  getV2NatGateways,
+  getV2NetworkAcls,
+  getV2NetworkDomainTopology,
+  getV2NetworkInterfaces,
+  getV2PublicAddresses,
+  getV2SecurityGroups,
+  getV2VpcPeerings,
   normalizeNetworkLayer,
   type AtlasHostItem,
   type PublicIpItem,
   type NetworkDomainItem,
   type NetworkLayer,
   type NetworkSegmentItem,
+  type V2CloudNetwork,
+  type V2NatGateway,
+  type V2NetworkAcl,
+  type V2NetworkInterface,
+  type V2PublicAddress,
+  type V2SecurityGroup,
+  type V2TopologyGraph,
+  type V2VpcPeering,
 } from '../api'
-import { useAppTheme } from '../theme'
+import { bindingSummary } from '../cloudNetworkView'
+import {
+  buildVpcTopologyEnrichment,
+  mergeV2TopologyGraphs,
+  v2TopologyToLayoutGraph,
+} from '../cloudTopology'
+import {
+  CloudNetworksCard,
+  NatGatewaysCard,
+  NetworkAclsCard,
+  NetworkInterfacesCard,
+  PublicAddressesCard,
+  SecurityGroupsCard,
+  VpcPeeringsCard,
+} from './NetworkV2Panels'
+import { InterconnectTopologyCard, VpcTopologyDiagram } from './NetworkTopologyViews'
 import { formatRelativeTime } from '../format'
 import {
   allViewDomains,
@@ -203,6 +232,22 @@ function provenanceOf(item: {
 /** 全视角在下拉里的哨兵值：不是真的 domain id。 */
 const ALL_VPC_KEY = '__all__'
 
+/** `loadDomainGraph` 的返回值：画布版式图 + 可选 v2 富信息拓扑。 */
+type DomainGraphLoad = { layout: HostProcessTopologyGraph; v2: V2TopologyGraph | null }
+
+function mergeDomainGraphLoads(results: DomainGraphLoad[]): {
+  graph: HostProcessTopologyGraph
+  v2: V2TopologyGraph | null
+} {
+  const v2Graphs = results
+    .map((result) => result.v2)
+    .filter((graph): graph is V2TopologyGraph => graph !== null)
+  return {
+    graph: mergeDomainGraphs(results.map((result) => result.layout)),
+    v2: v2Graphs.length > 0 ? mergeV2TopologyGraphs(v2Graphs) : null,
+  }
+}
+
 /** 一组 ISO 时间里的最大值；全空返回 null（不拿当前时间硬编）。 */
 function latestAt(values: (string | null | undefined)[]): string | null {
   let latest: string | null = null
@@ -240,14 +285,27 @@ function ProvenanceBadge({
   return <Badge tone={cloud ? 'green' : 'gray'}>{cloud ? '云采集' : '端侧发现'}</Badge>
 }
 
-type NetworkSection = 'vpc' | 'topology' | 'subnets' | 'ips' | 'idle'
+type NetworkSection =
+  | 'vpc'
+  | 'topology'
+  | 'subnets'
+  | 'ips'
+  | 'idle'
+  | 'interfaces'
+  | 'interconnects'
+  | 'boundary'
+  | 'addresses'
 
 const SECTIONS: { id: NetworkSection; label: string }[] = [
   { id: 'vpc', label: 'VPC' },
   { id: 'topology', label: '拓扑' },
   { id: 'subnets', label: '子网' },
+  { id: 'interfaces', label: '网卡' },
   { id: 'ips', label: '公网 IP' },
   { id: 'idle', label: '闲置地址' },
+  { id: 'interconnects', label: '互联' },
+  { id: 'boundary', label: '边界安全' },
+  { id: 'addresses', label: '地址绑定' },
 ]
 
 function normalizeSection(raw: string | undefined): NetworkSection {
@@ -283,7 +341,6 @@ export function NetworkPage({
   onLayer: (layer: NetworkLayer) => void
   onOpenTopology: (target: { networkId?: string; hostId?: string }) => void
 }) {
-  const theme = useAppTheme()
   const [domains, setDomains] = useState<NetworkDomainItem[] | null>(null)
   // 当前 `domains` 是**哪一层**拉回来的。换层后列表还没回来时，这个值仍是旧层，
   // 用它拦住「旧列表 + 新层」的重画（否则云 VPC 在新层下全是空壳）。
@@ -292,6 +349,15 @@ export function NetworkPage({
   const loadSeqRef = useRef(0)
   const [ips, setIps] = useState<PublicIpItem[] | null>(null)
   const [hosts, setHosts] = useState<AtlasHostItem[] | null>(null)
+  const [networkInterfaces, setNetworkInterfaces] = useState<V2NetworkInterface[] | null>(null)
+  const [vpcPeerings, setVpcPeerings] = useState<V2VpcPeering[] | null>(null)
+  const [cloudNetworks, setCloudNetworks] = useState<V2CloudNetwork[] | null>(null)
+  const [securityGroups, setSecurityGroups] = useState<V2SecurityGroup[] | null>(null)
+  const [natGateways, setNatGateways] = useState<V2NatGateway[] | null>(null)
+  const [networkAcls, setNetworkAcls] = useState<V2NetworkAcl[] | null>(null)
+  const [publicAddresses, setPublicAddresses] = useState<V2PublicAddress[] | null>(null)
+  // 互联拓扑（VPC ↔ 对等连接 ↔ 对端 VPC / 云联网）：与 V2 列表同一次 load 拉取。
+  const [interconnectTopology, setInterconnectTopology] = useState<V2TopologyGraph | null>(null)
   // 层是**路由状态**：刷新 / 分享都能回到同一层。
   const layer = normalizeNetworkLayer(layerParam)
   const [error, setError] = useState<string | null>(null)
@@ -302,6 +368,8 @@ export function NetworkPage({
   // 全视角：把多个真实 VPC 合成一张图（`graphDomain` 此时为空）。
   const [graphAll, setGraphAll] = useState(false)
   const [graph, setGraph] = useState<HostProcessTopologyGraph | null>(null)
+  // 当前图对应的 v2 拓扑（云 VPC / 物理层才有）：给主机卡、子网泳道、VPC 标题补 ENI / 安全组 / ACL / NAT / 统一公网地址。
+  const [v2Topology, setV2Topology] = useState<V2TopologyGraph | null>(null)
   const [graphLoading, setGraphLoading] = useState(false)
   const [graphError, setGraphError] = useState<string | null>(null)
   // 图内选中态：单击高亮、双击进入（否则卡片点了没有任何反馈）。
@@ -309,18 +377,41 @@ export function NetworkPage({
   // 快速连点两个 VPC 时，先发的请求可能后回；只认最后一次点击。
   const graphRequestRef = useRef<string | null>(null)
 
+  // 单域取图：云的物理层走 v2 拓扑（带 ENI/SG/ACL/NAT/统一公网地址）；
+  // 端侧兜底域 / 容器桥 / overlay 走旧 v1 拓扑（保留层过滤语义）。
+  // 旧版 atlas 没有 v2 拓扑时退回 v1，至少保留 VPC → 子网 → 主机。
+  const loadDomainGraph = useCallback(
+    async (
+      domain: NetworkDomainItem,
+    ): Promise<{ layout: HostProcessTopologyGraph; v2: V2TopologyGraph | null }> => {
+      if (layer === 'physical' && provenanceOf(domain) === 'cloud') {
+        try {
+          const v2 = await getV2NetworkDomainTopology(domain.id)
+          return { layout: v2TopologyToLayoutGraph(v2), v2 }
+        } catch {
+          // 退回 v1 主图。
+        }
+      }
+      return { layout: await getNetworkDomainTopology(domain.id, layer), v2: null }
+    },
+    [layer],
+  )
+
   const selectDomain = useCallback(
     (domain: NetworkDomainItem) => {
       graphRequestRef.current = domain.id
       setGraphAll(false)
       setGraphDomain(domain)
       setGraph(null)
+      setV2Topology(null)
       setGraphError(null)
       setGraphSelectedNodeId(null)
       setGraphLoading(true)
-      void getNetworkDomainTopology(domain.id, layer)
-        .then((value) => {
-          if (graphRequestRef.current === domain.id) setGraph(value)
+      void loadDomainGraph(domain)
+        .then((result) => {
+          if (graphRequestRef.current !== domain.id) return
+          setGraph(result.layout)
+          setV2Topology(result.v2)
         })
         .catch((err) => {
           if (graphRequestRef.current === domain.id) setGraphError(errorText(err))
@@ -329,7 +420,7 @@ export function NetworkPage({
           if (graphRequestRef.current === domain.id) setGraphLoading(false)
         })
     },
-    [layer],
+    [loadDomainGraph],
   )
 
   // 刷新列表时把当前图也刷新（不先清空，避免闪一下）。
@@ -340,15 +431,14 @@ export function NetworkPage({
     if (graphAll) {
       graphRequestRef.current = ALL_VPC_KEY
       void Promise.all(
-        allViewDomains(domains ?? []).map((domain) =>
-          getNetworkDomainTopology(domain.id, layer),
-        ),
+        allViewDomains(domains ?? []).map((domain) => loadDomainGraph(domain)),
       )
-        .then((values) => {
-          if (graphRequestRef.current === ALL_VPC_KEY) {
-            setGraph(mergeDomainGraphs(values))
-            setGraphError(null)
-          }
+        .then((results) => {
+          if (graphRequestRef.current !== ALL_VPC_KEY) return
+          const merged = mergeDomainGraphLoads(results)
+          setGraph(merged.graph)
+          setV2Topology(merged.v2)
+          setGraphError(null)
         })
         .catch((err) => {
           if (graphRequestRef.current === ALL_VPC_KEY) setGraphError(errorText(err))
@@ -358,43 +448,50 @@ export function NetworkPage({
     const domain = graphDomain
     if (!domain) return
     graphRequestRef.current = domain.id
-    void getNetworkDomainTopology(domain.id, layer)
-      .then((value) => {
-        if (graphRequestRef.current === domain.id) {
-          setGraph(value)
-          setGraphError(null)
-        }
+    void loadDomainGraph(domain)
+      .then((result) => {
+        if (graphRequestRef.current !== domain.id) return
+        setGraph(result.layout)
+        setV2Topology(result.v2)
+        setGraphError(null)
       })
       .catch((err) => {
         if (graphRequestRef.current === domain.id) setGraphError(errorText(err))
       })
-  }, [domains, domainsLayer, graphAll, graphDomain, layer])
+  }, [domains, domainsLayer, graphAll, graphDomain, layer, loadDomainGraph])
 
   // 全视角：每个真实 VPC 各取一张图，再合成一张（各域的子网 / 主机互不重叠）。
-  const selectAll = useCallback((list: NetworkDomainItem[]) => {
-    const targets = allViewDomains(list)
-    graphRequestRef.current = ALL_VPC_KEY
-    setGraphAll(true)
-    setGraphDomain(null)
-    setGraph(null)
-    setGraphError(null)
-    setGraphSelectedNodeId(null)
-    if (targets.length === 0) {
-      setGraphLoading(false)
-      return
-    }
-    setGraphLoading(true)
-    void Promise.all(targets.map((domain) => getNetworkDomainTopology(domain.id, layer)))
-      .then((values) => {
-        if (graphRequestRef.current === ALL_VPC_KEY) setGraph(mergeDomainGraphs(values))
-      })
-      .catch((err) => {
-        if (graphRequestRef.current === ALL_VPC_KEY) setGraphError(errorText(err))
-      })
-      .finally(() => {
-        if (graphRequestRef.current === ALL_VPC_KEY) setGraphLoading(false)
-      })
-  }, [layer])
+  const selectAll = useCallback(
+    (list: NetworkDomainItem[]) => {
+      const targets = allViewDomains(list)
+      graphRequestRef.current = ALL_VPC_KEY
+      setGraphAll(true)
+      setGraphDomain(null)
+      setGraph(null)
+      setV2Topology(null)
+      setGraphError(null)
+      setGraphSelectedNodeId(null)
+      if (targets.length === 0) {
+        setGraphLoading(false)
+        return
+      }
+      setGraphLoading(true)
+      void Promise.all(targets.map((domain) => loadDomainGraph(domain)))
+        .then((results) => {
+          if (graphRequestRef.current !== ALL_VPC_KEY) return
+          const merged = mergeDomainGraphLoads(results)
+          setGraph(merged.graph)
+          setV2Topology(merged.v2)
+        })
+        .catch((err) => {
+          if (graphRequestRef.current === ALL_VPC_KEY) setGraphError(errorText(err))
+        })
+        .finally(() => {
+          if (graphRequestRef.current === ALL_VPC_KEY) setGraphLoading(false)
+        })
+    },
+    [loadDomainGraph],
+  )
 
   // VPC 表的「拓扑」按钮：选中该 VPC 并切到独立拓扑 tab。
   const openTopology = useCallback(
@@ -410,11 +507,32 @@ export function NetworkPage({
     const seq = ++loadSeqRef.current
     setLoading(true)
     try {
-      // 三个接口互不依赖：一个失败不该把另外两个也清空。
-      const [domainResult, ipResult, hostResult] = await Promise.allSettled([
+      // 各接口互不依赖：一个失败不该把其它数据清空。v2 是第一梯队对象，
+      // 旧 atlas 没有这些端点时只影响对应 tab，不阻断原有 VPC / 子网 / 公网 IP。
+      const [
+        domainResult,
+        ipResult,
+        hostResult,
+        eniResult,
+        peeringResult,
+        ccnResult,
+        sgResult,
+        natResult,
+        aclResult,
+        addressResult,
+        interconnectResult,
+      ] = await Promise.allSettled([
         getNetworkDomains(layer),
         getPublicIps(),
         getAtlasHosts(),
+        getV2NetworkInterfaces(),
+        getV2VpcPeerings(),
+        getV2CloudNetworks(),
+        getV2SecurityGroups(),
+        getV2NatGateways(),
+        getV2NetworkAcls(),
+        getV2PublicAddresses(),
+        getV2CloudNetworkTopology(),
       ])
       const latest = seq === loadSeqRef.current
       const failures: string[] = []
@@ -428,6 +546,23 @@ export function NetworkPage({
       else failures.push(`公网 IP：${errorText(ipResult.reason)}`)
       if (hostResult.status === 'fulfilled') setHosts(hostResult.value)
       else failures.push(`主机：${errorText(hostResult.reason)}`)
+      if (eniResult.status === 'fulfilled') setNetworkInterfaces(eniResult.value)
+      else failures.push(`弹性网卡：${errorText(eniResult.reason)}`)
+      if (peeringResult.status === 'fulfilled') setVpcPeerings(peeringResult.value)
+      else failures.push(`对等连接：${errorText(peeringResult.reason)}`)
+      if (ccnResult.status === 'fulfilled') setCloudNetworks(ccnResult.value)
+      else failures.push(`云联网：${errorText(ccnResult.reason)}`)
+      if (sgResult.status === 'fulfilled') setSecurityGroups(sgResult.value)
+      else failures.push(`安全组：${errorText(sgResult.reason)}`)
+      if (natResult.status === 'fulfilled') setNatGateways(natResult.value)
+      else failures.push(`NAT 网关：${errorText(natResult.reason)}`)
+      if (aclResult.status === 'fulfilled') setNetworkAcls(aclResult.value)
+      else failures.push(`网络 ACL：${errorText(aclResult.reason)}`)
+      if (addressResult.status === 'fulfilled') setPublicAddresses(addressResult.value)
+      else failures.push(`公网地址：${errorText(addressResult.reason)}`)
+      if (interconnectResult.status === 'fulfilled') {
+        setInterconnectTopology(interconnectResult.value)
+      } else failures.push(`互联拓扑：${errorText(interconnectResult.reason)}`)
       if (latest) setError(failures.length > 0 ? failures.join('；') : null)
     } finally {
       if (seq === loadSeqRef.current) setLoading(false)
@@ -569,6 +704,31 @@ export function NetworkPage({
     if (current) selectDomain(current)
   }, [active, domains, domainsLayer, graphAll, graphDomain, layer, selectAll, selectDomain])
 
+  // v2 拓扑 + v2 列表 → 画布富信息（主/辅网卡、安全组、ACL、NAT、统一公网地址）。
+  const topologyEnrichment = useMemo(() => {
+    if (!v2Topology) return null
+    return buildVpcTopologyEnrichment(v2Topology, {
+      networkInterfaces: networkInterfaces ?? undefined,
+      publicAddresses: publicAddresses ?? undefined,
+      securityGroups: securityGroups ?? undefined,
+      natGateways: natGateways ?? undefined,
+      networkAcls: networkAcls ?? undefined,
+    })
+  }, [
+    v2Topology,
+    networkInterfaces,
+    publicAddresses,
+    securityGroups,
+    natGateways,
+    networkAcls,
+  ])
+
+  const primaryEnis = (networkInterfaces ?? []).filter((item) => item.is_primary === true).length
+  const secondaryEnis = (networkInterfaces ?? []).filter((item) => item.is_primary === false).length
+  const addressBindings = (publicAddresses ?? []).flatMap((item) =>
+    item.binding ? [item.binding] : [],
+  )
+
   // tab 的副标题兼一眼摘要：原来四张统计卡上的数字挪到这里，跟着 tab 一起出现。
   const hints: Record<NetworkSection, string> = {
     vpc: domains
@@ -589,7 +749,21 @@ export function NetworkPage({
       ? `全视角 · ${allTargets.length} 个域${graph?.metadata?.hostCount ? ` / ${graph.metadata.hostCount} 台主机` : ''}`
       : graphDomain
         ? `${graphDomain.name} · ${graphDomain.cidr ?? '—'}`
-        : 'VPC → 子网 → 主机 → 公网 IP',
+        : 'VPC → 子网 → 主机 → 网卡 / 安全组 / 边界',
+    interfaces: networkInterfaces
+      ? `${networkInterfaces.length} 张 · ${primaryEnis} 主 / ${secondaryEnis} 辅`
+      : '云侧网卡（v2）',
+    interconnects:
+      vpcPeerings && cloudNetworks
+        ? `${vpcPeerings.length} 条对等连接 · ${cloudNetworks.length} 个云联网 · 互联拓扑`
+        : '对等连接 / 云联网（v2）',
+    boundary:
+      securityGroups && natGateways && networkAcls
+        ? `${securityGroups.length} 安全组 · ${natGateways.length} NAT · ${networkAcls.length} ACL`
+        : '安全组 / NAT / ACL（v2）',
+    addresses: publicAddresses
+      ? `${publicAddresses.length} 个 · ${bindingSummary(addressBindings)}`
+      : '统一公网地址（v2）',
   }
 
   const accounts =
@@ -857,9 +1031,9 @@ export function NetworkPage({
                             display: 'flex',
                           }}
                         >
-                          <NetworkDomainDiagram
+                          <VpcTopologyDiagram
                             graph={graph}
-                            theme={theme}
+                            enrichment={topologyEnrichment}
                             selectedNodeId={graphSelectedNodeId}
                             onSelectNode={setGraphSelectedNodeId}
                             onOpenHost={(hostObjectId) =>
@@ -976,6 +1150,34 @@ export function NetworkPage({
               >
                 <IpTable ips={ips} loading={loading} onOpenTopology={onOpenTopology} />
               </Card>
+            ) : null}
+
+            {active === 'interfaces' ? (
+              <NetworkInterfacesCard items={networkInterfaces} loading={loading} />
+            ) : null}
+
+            {active === 'interconnects' ? (
+              <>
+                <InterconnectTopologyCard
+                  graph={interconnectTopology}
+                  loading={loading}
+                  peerings={vpcPeerings}
+                />
+                <VpcPeeringsCard items={vpcPeerings} loading={loading} />
+                <CloudNetworksCard items={cloudNetworks} loading={loading} />
+              </>
+            ) : null}
+
+            {active === 'boundary' ? (
+              <>
+                <SecurityGroupsCard items={securityGroups} loading={loading} />
+                <NatGatewaysCard items={natGateways} loading={loading} />
+                <NetworkAclsCard items={networkAcls} loading={loading} />
+              </>
+            ) : null}
+
+            {active === 'addresses' ? (
+              <PublicAddressesCard items={publicAddresses} loading={loading} />
             ) : null}
 
             {active === 'idle' ? (
