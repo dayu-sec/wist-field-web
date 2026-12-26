@@ -110,7 +110,7 @@ export function TopologyPage({
         </div>
       </div>
 
-      {/* 画布要铺满剩下的高度，所以由 `.topology-page` 把 header 之外的空间全给它。 */}
+      {/* 画布固定 1:1，高度随内容长高，整页滚动。 */}
       <div className="topology-stage">
         <TopologyCanvasView view={view} theme={theme} />
       </div>

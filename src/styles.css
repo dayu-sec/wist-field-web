@@ -2201,8 +2201,8 @@ a:focus-visible {
   position: relative;
   display: flex;
   flex-direction: column;
-  height: calc(100dvh - var(--topbar-height));
-  min-height: 0;
+  /* 画布下方的常驻详情块会变高，页面自己滚，不在这里限高。 */
+  min-height: calc(100dvh - var(--topbar-height));
   padding: 12px 24px 16px;
 }
 
@@ -2234,8 +2234,10 @@ a:focus-visible {
 
 .topology-stage {
   display: flex;
-  flex: 1;
-  min-height: 0;
+  flex: none;
+  /* 画布固定 1:1，内容多时自己长高（页面滚动）；横向超宽时只在这里滚动。 */
+  min-height: 420px;
+  overflow-x: auto;
 }
 
 @media (max-width: 860px) {
