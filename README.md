@@ -67,9 +67,10 @@ POST /api/evidence/{cmd_id}:presign
      → { artifact_id, url, expires_in_seconds, expires_at }
 ```
 
-- 浏览器**不持有**任何凭据；BFF 负责到证据服务的 mTLS 与 scope；
-- 正文通路看 `capabilities.presign_supported`：`false`（`objects.kind = file`）直接走
-  `GET /api/evidence/{id}/content` 由 BFF 代理读，不用先撞一次 501；
+- 浏览器只持有操作员自己的访问令牌（`Authorization: Bearer`）；BFF 负责到证据服务的 mTLS 与 scope；
+- 正文通路看 `capabilities.presign_supported`：`false`（`objects.kind = file`）由页面带当前
+  访问令牌 `fetch` `GET /api/evidence/{id}/content`，再以 `blob:` URL 在新标签页打开
+  （新标签页导航不会带 `Authorization`，不能直接把 API URL 交给 `window.open`）；
   后端不报 `objects`（老实例）时保留「先试签名、失败再回落」；
 - 预签名 60s、单对象，BFF 不缓存 URL；
 - 租户与敏感度由证据服务裁决，BFF 只透传 `404`（不区分「不存在」和「无权看」）。

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import {
   ApiError,
-  contentUrl,
   getEvidence,
   getEvidenceCapabilities,
+  getEvidenceContent,
   presignEvidence,
   type EvidenceArtifact,
   type EvidenceCapabilities,
@@ -20,6 +20,7 @@ export function EvidenceDetailPage({ evidenceId, onBack }: { evidenceId: string;
   const [error, setError] = useState<string | null>(null)
   const [signed, setSigned] = useState<PresignResult | null>(null)
   const [proxied, setProxied] = useState(false)
+  const [bodyUrl, setBodyUrl] = useState<string | null>(null)
   const [signError, setSignError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [now, setNow] = useState(() => Date.now())
@@ -30,6 +31,7 @@ export function EvidenceDetailPage({ evidenceId, onBack }: { evidenceId: string;
     setError(null)
     setSigned(null)
     setProxied(false)
+    setBodyUrl(null)
     setSignError(null)
     getEvidence(evidenceId)
       .then((value) => {
@@ -63,14 +65,36 @@ export function EvidenceDetailPage({ evidenceId, onBack }: { evidenceId: string;
     }
   }, [])
 
+  /** 本地文件存储没有签名 URL：页面带令牌 fetch 正文，再用 blob URL 在新标签页打开。 */
+  const openProxiedBody = async () => {
+    // 新窗口必须在 await 之前同步打开，否则浏览器会当成非用户手势而拦截弹窗。
+    const tab = window.open('about:blank', '_blank')
+    if (tab) tab.opener = null
+    setBusy(true)
+    try {
+      const { blob } = await getEvidenceContent(evidenceId)
+      const url = URL.createObjectURL(blob)
+      setSigned(null)
+      setProxied(true)
+      setBodyUrl(url)
+      if (tab) {
+        tab.location.href = url
+      }
+      // 弹窗被拦截时标签页不会自动打开，页面顶部会显示「在新标签页打开」按钮。
+    } catch (err) {
+      tab?.close()
+      setSignError(err instanceof ApiError ? `${err.message}（${err.code}）` : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const openBody = async () => {
     setSignError(null)
     // `objects.kind = file`：根本没有签名 URL，直接走代理读 ——
     // 不用先发一个必然 501 的签名请求。
     if (capabilities && !capabilities.presign_supported) {
-      setSigned(null)
-      setProxied(true)
-      window.open(contentUrl(evidenceId), '_blank', 'noopener,noreferrer')
+      await openProxiedBody()
       return
     }
     setBusy(true)
@@ -83,9 +107,8 @@ export function EvidenceDetailPage({ evidenceId, onBack }: { evidenceId: string;
     } catch (err) {
       // 本地文件存储（objects.kind = file）不签发预签名 URL：改走 BFF 代理读。
       if (err instanceof ApiError && err.code === 'evidence_presign_unsupported') {
-        setSigned(null)
-        setProxied(true)
-        window.open(contentUrl(evidenceId), '_blank', 'noopener,noreferrer')
+        setBusy(false)
+        await openProxiedBody()
         return
       }
       setSignError(err instanceof ApiError ? `${err.message}（${err.code}）` : String(err))
@@ -109,7 +132,11 @@ export function EvidenceDetailPage({ evidenceId, onBack }: { evidenceId: string;
             onClick={() => void openBody()}
             disabled={!artifact || busy}
           >
-            {busy ? '签发中…' : '打开正文'}
+            {busy
+              ? capabilities?.presign_supported === false
+                ? '读取中…'
+                : '签发中…'
+              : '打开正文'}
           </button>
         </div>
       }
@@ -123,10 +150,21 @@ export function EvidenceDetailPage({ evidenceId, onBack }: { evidenceId: string;
         </InfoBanner>
       ) : null}
 
-      {proxied && capabilities?.presign_supported !== false ? (
+      {proxied ? (
         <InfoBanner>
-          当前部署不签发预签名 URL（证据服务 <code className="mono">objects.kind = file</code>）：
-          正文改由 BFF 代理读取，浏览器仍不持任何凭据。
+          正文已由页面带访问令牌经 BFF 代理读取（证据服务不签发预签名 URL）。
+          {bodyUrl ? (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => window.open(bodyUrl, '_blank', 'noopener,noreferrer')}
+              >
+                在新标签页打开
+              </button>
+            </>
+          ) : null}
         </InfoBanner>
       ) : null}
 
@@ -206,8 +244,9 @@ export function EvidenceDetailPage({ evidenceId, onBack }: { evidenceId: string;
                 <>
                   正文是 zstd 压缩的 JSON，读的时候已解压。当前部署是本地文件存储（
                   <code className="mono">objects.kind = file</code>），没有签名 URL：点「打开正文」
-                  由 BFF 代理读（<code className="mono">/api/evidence/{'{id}'}/content</code>），
-                  浏览器不持任何凭据。
+                  由页面携带当前访问令牌经 BFF 代理读（
+                  <code className="mono">/api/evidence/{'{id}'}/content</code>）再在新标签页打开；
+                  浏览器不接触证据服务与对象存储的凭据。
                 </>
               ) : capabilities?.objects_kind === 's3' ? (
                 <>

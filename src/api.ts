@@ -181,7 +181,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function sendRequest(path: string, init: RequestInit | undefined, accept: string): Promise<Response> {
   const token = getToken()
   let response: Response
   try {
@@ -189,7 +189,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     response = await fetch(withTenant(path), {
       ...init,
       headers: {
-        Accept: 'application/json',
+        Accept: accept,
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(init?.headers ?? {}),
       },
@@ -200,17 +200,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(0, 'network_error', `无法连接计算区 BFF：${message}`)
   }
 
-  const text = await response.text()
-  let payload: unknown = null
-  if (text) {
-    try {
-      payload = JSON.parse(text)
-    } catch {
-      payload = null
-    }
-  }
-
   if (!response.ok) {
+    const text = await response.text()
+    let payload: unknown = null
+    if (text) {
+      try {
+        payload = JSON.parse(text)
+      } catch {
+        payload = null
+      }
+    }
     // 两种错误体：BFF 自身是 `{ error: { code, message } }`，atlas 代理回来是
     // `{ status, code, message }`。两种都认，否则 atlas 的 409/500 只剩一个状态码。
     const envelope = payload as {
@@ -234,6 +233,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     )
   }
 
+  return response
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await sendRequest(path, init, 'application/json')
+  const text = await response.text()
+  let payload: unknown = null
+  if (text) {
+    try {
+      payload = JSON.parse(text)
+    } catch {
+      payload = null
+    }
+  }
   return payload as T
 }
 
@@ -406,12 +419,31 @@ export function presignEvidence(id: string): Promise<PresignResult> {
   )
 }
 
+export interface EvidenceContent {
+  blob: Blob
+  contentType: string
+}
+
 /**
  * 代理读正文：本地文件存储（`objects.kind = file`）没有预签名 URL，
- * 页面直接开这个地址，由 BFF 带身份去证据服务取原文（`id` 同上）。
+ * 由 BFF 带身份去证据服务取原文（`id` 同上）。
+ *
+ * 不能直接把 `/api/evidence/{id}/content` 交给浏览器新标签页：
+ * 导航请求不会带 `Authorization` 头（会 401 `field_credential_missing`），
+ * 所以页面先带当前访问令牌 fetch 成 Blob，再生成 `blob:` URL 打开/预览。
  */
-export function contentUrl(id: string): string {
-  return withTenant(`/api/evidence/${encodeURIComponent(id)}/content`)
+export async function getEvidenceContent(id: string): Promise<EvidenceContent> {
+  const response = await sendRequest(
+    `/api/evidence/${encodeURIComponent(id)}/content`,
+    undefined,
+    '*/*',
+  )
+  const contentType = response.headers.get('content-type') ?? 'application/json'
+  const raw = await response.blob()
+  return {
+    blob: raw.type ? raw : new Blob([raw], { type: contentType }),
+    contentType,
+  }
 }
 
 // ── 主机流记录（`wist.host_flow/v1` 与 `v2`） ──────────────────────────────────
