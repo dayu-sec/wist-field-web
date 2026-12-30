@@ -20,6 +20,12 @@ import {
   libraryLoadedLabel,
   libraryVersionText,
 } from '../libraryView'
+import {
+  PLATFORM_FILTERS,
+  matchesPlatform,
+  platformLabel,
+  platformLabels,
+} from '../platformView'
 import { buildLibraryCloud, buildSoftwareCloud } from '../softwareCloud'
 import {
   Badge,
@@ -84,6 +90,27 @@ function LibraryLoadedBadge({ loaded }: { loaded: string }) {
   return <Badge tone={tone}>{label}</Badge>
 }
 
+function PlatformBadge({ platform }: { platform: string | null | undefined }) {
+  const label = platformLabel(platform)
+  const tone: BadgeTone = label === '未知平台' ? 'gray' : 'blue'
+  return <Badge tone={tone}>{label}</Badge>
+}
+
+/** 一组平台值 → 徽标（空 = —，不把“没有平台”当成某个平台）。 */
+function PlatformBadges({ platforms }: { platforms: string[] | null | undefined }) {
+  const labels = platformLabels(platforms)
+  if (labels.length === 0) return <span className="muted">—</span>
+  return (
+    <span className="chips">
+      {labels.map((label) => (
+        <Badge key={label} tone="blue">
+          {label}
+        </Badge>
+      ))}
+    </span>
+  )
+}
+
 function errorText(err: unknown): string {
   return err instanceof ApiError ? `${err.message}（${err.code}）` : String(err)
 }
@@ -133,6 +160,8 @@ export function SoftwarePage() {
   const [query, setQuery] = useState('')
   const [exposedOnly, setExposedOnly] = useState(false)
   const [loadedOnly, setLoadedOnly] = useState(false)
+  // 平台筛选（空串 = 全部）：软件与动态库都是「分平台呈现」，三个视图共用这一个筛选。
+  const [platform, setPlatform] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   // 详情请求的“最新一次”标记：连续点两行时，旧响应不能盖掉新选择。
@@ -144,6 +173,11 @@ export function SoftwarePage() {
   const selectedLibraryRef = useRef<HTMLDivElement | null>(null)
 
   const liveHosts = useMemo(() => (hosts ?? []).filter((host) => !host.stale), [hosts])
+  // 按主机视图里的平台筛选：主机列表是唯一带 `platform` 的来源，不额外请求。
+  const platformHosts = useMemo(
+    () => liveHosts.filter((host) => matchesPlatform(host.platform, platform)),
+    [liveHosts, platform],
+  )
   // 空态要说清「从没上报」还是「上报了但没有值得管的」：判据是这台主机有没有库存观测。
   const selectedHost = useMemo(
     () => (hosts ?? []).find((host) => host.id === hostId) ?? null,
@@ -180,15 +214,31 @@ export function SoftwarePage() {
     if (requestId === hostRequest.current) setHostSoftware(rows)
   }, [])
 
-  const loadGroupView = useCallback(async (text: string, exposed: boolean) => {
-    setGroups(await getSoftwareGroups({ q: text || undefined, exposed }))
-  }, [])
+  const loadGroupView = useCallback(
+    async (text: string, exposed: boolean, platformFilter: string) => {
+      setGroups(
+        await getSoftwareGroups({
+          q: text || undefined,
+          exposed,
+          platform: platformFilter || undefined,
+        }),
+      )
+    },
+    [],
+  )
 
-  const loadLibraryView = useCallback(async (text: string, loaded: boolean) => {
-    setLibraries(
-      await getLibraries({ q: text || undefined, loaded: loaded ? 'true' : undefined }),
-    )
-  }, [])
+  const loadLibraryView = useCallback(
+    async (text: string, loaded: boolean, platformFilter: string) => {
+      setLibraries(
+        await getLibraries({
+          q: text || undefined,
+          loaded: loaded ? 'true' : undefined,
+          platform: platformFilter || undefined,
+        }),
+      )
+    },
+    [],
+  )
 
   const refreshActive = useCallback(async () => {
     if (mode === 'by-host') {
@@ -196,16 +246,17 @@ export function SoftwarePage() {
       return
     }
     if (mode === 'by-software') {
-      await loadGroupView(query.trim(), exposedOnly)
+      await loadGroupView(query.trim(), exposedOnly, platform)
       return
     }
-    await loadLibraryView(query.trim(), loadedOnly)
+    await loadLibraryView(query.trim(), loadedOnly, platform)
   }, [
     hostId,
     loadGroupView,
     loadHostView,
     loadLibraryView,
     mode,
+    platform,
     query,
     exposedOnly,
     loadedOnly,
@@ -245,18 +296,22 @@ export function SoftwarePage() {
   useEffect(() => {
     if (mode !== 'by-software') return
     const timer = window.setTimeout(() => {
-      void loadGroupView(query.trim(), exposedOnly).catch((err) => setError(errorText(err)))
+      void loadGroupView(query.trim(), exposedOnly, platform).catch((err) =>
+        setError(errorText(err)),
+      )
     }, 250)
     return () => window.clearTimeout(timer)
-  }, [exposedOnly, loadGroupView, mode, query])
+  }, [exposedOnly, loadGroupView, mode, platform, query])
 
   useEffect(() => {
     if (mode !== 'by-library') return
     const timer = window.setTimeout(() => {
-      void loadLibraryView(query.trim(), loadedOnly).catch((err) => setError(errorText(err)))
+      void loadLibraryView(query.trim(), loadedOnly, platform).catch((err) =>
+        setError(errorText(err)),
+      )
     }, 250)
     return () => window.clearTimeout(timer)
-  }, [loadedOnly, loadLibraryView, mode, query])
+  }, [loadedOnly, loadLibraryView, mode, platform, query])
 
   // 自动刷新只刷“当前视图”，不重拉主机。
   useEffect(() => {
@@ -271,39 +326,54 @@ export function SoftwarePage() {
     groupRequest.current += 1
     setSelectedKey(null)
     setSelectedHosts(null)
-  }, [mode, query, exposedOnly])
+  }, [mode, platform, query, exposedOnly])
 
   useEffect(() => {
     libraryRequest.current += 1
     setSelectedLibraryKey(null)
     setSelectedLibraryHosts(null)
-  }, [mode, query, loadedOnly])
+  }, [mode, platform, query, loadedOnly])
 
-  const openGroup = useCallback(async (key: string) => {
-    const requestId = groupRequest.current + 1
-    groupRequest.current = requestId
-    setSelectedKey(key)
-    setSelectedHosts(null)
-    try {
-      const hosts = await getSoftwareHosts(key)
-      if (requestId === groupRequest.current) setSelectedHosts(hosts)
-    } catch (err) {
-      if (requestId === groupRequest.current) setError(errorText(err))
-    }
-  }, [])
+  // 平台筛选把当前选中的主机筛掉了：换成该平台下的第一台（没有就清空）。
+  useEffect(() => {
+    if (mode !== 'by-host') return
+    setHostId((current) => {
+      if (current && platformHosts.some((host) => host.id === current)) return current
+      return platformHosts[0]?.id ?? ''
+    })
+  }, [mode, platformHosts])
 
-  const openLibrary = useCallback(async (key: string) => {
-    const requestId = libraryRequest.current + 1
-    libraryRequest.current = requestId
-    setSelectedLibraryKey(key)
-    setSelectedLibraryHosts(null)
-    try {
-      const hosts = await getLibraryHosts(key)
-      if (requestId === libraryRequest.current) setSelectedLibraryHosts(hosts)
-    } catch (err) {
-      if (requestId === libraryRequest.current) setError(errorText(err))
-    }
-  }, [])
+  const openGroup = useCallback(
+    async (key: string) => {
+      const requestId = groupRequest.current + 1
+      groupRequest.current = requestId
+      setSelectedKey(key)
+      setSelectedHosts(null)
+      try {
+        const hosts = await getSoftwareHosts(key, platform || undefined)
+        if (requestId === groupRequest.current) setSelectedHosts(hosts)
+      } catch (err) {
+        if (requestId === groupRequest.current) setError(errorText(err))
+      }
+    },
+    [platform],
+  )
+
+  const openLibrary = useCallback(
+    async (key: string) => {
+      const requestId = libraryRequest.current + 1
+      libraryRequest.current = requestId
+      setSelectedLibraryKey(key)
+      setSelectedLibraryHosts(null)
+      try {
+        const hosts = await getLibraryHosts(key, platform || undefined)
+        if (requestId === libraryRequest.current) setSelectedLibraryHosts(hosts)
+      } catch (err) {
+        if (requestId === libraryRequest.current) setError(errorText(err))
+      }
+    },
+    [platform],
+  )
 
   // 从云图 / 列表点开一个软件后，把机器列表滚进视野（导航入口不必再手动找）。
   useEffect(() => {
@@ -382,14 +452,33 @@ export function SoftwarePage() {
             ))}
           </div>
 
+          <div className="chips" role="group" aria-label="按平台筛选">
+            <span className="field__label">平台</span>
+            {PLATFORM_FILTERS.map((item) => (
+              <button
+                key={item.id || 'all'}
+                type="button"
+                className={`chip${platform === item.id ? ' chip--active' : ''}`}
+                aria-pressed={platform === item.id}
+                onClick={() => setPlatform(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
           {mode === 'by-host' ? (
             <Card title="按主机看" subtitle={summary}>
               {hosts === null ? (
                 <p className="muted">{loading ? '正在读取…' : '尚未读取'}</p>
-              ) : liveHosts.length === 0 ? (
+              ) : platformHosts.length === 0 ? (
                 <Empty
-                  title="还没有主机"
-                  hint="主机由端侧发现（DSNAP）写入 atlas。机器连上并上报后，这里才会出现；读取失败会单独显示红色错误条，这条空态只表示查询成功、结果为空。"
+                  title={platform ? `「${platformLabel(platform)}」平台下还没有主机` : '还没有主机'}
+                  hint={
+                    platform
+                      ? '这是平台筛选的结果：切到「全部平台」看所有主机。主机平台由 agentd 上报的 os.type 得出，未上报时不计入任何平台。'
+                      : '主机由端侧发现（DSNAP）写入 atlas。机器连上并上报后，这里才会出现；读取失败会单独显示红色错误条，这条空态只表示查询成功、结果为空。'
+                  }
                 />
               ) : (
                 <>
@@ -400,9 +489,9 @@ export function SoftwarePage() {
                         value={hostId}
                         onChange={(event) => setHostId(event.target.value)}
                       >
-                        {liveHosts.map((host) => (
+                        {platformHosts.map((host) => (
                           <option key={host.id} value={host.id}>
-                            {host.hostName}
+                            {host.hostName} · {platformLabel(host.platform)}
                           </option>
                         ))}
                       </select>
@@ -557,6 +646,7 @@ export function SoftwarePage() {
                         <thead>
                           <tr>
                             <th>主机</th>
+                            <th>平台</th>
                             <th>部署位</th>
                             <th>版本</th>
                             <th>角色</th>
@@ -569,6 +659,9 @@ export function SoftwarePage() {
                           {selectedHosts.hosts.map((item) => (
                             <tr key={`${item.hostId}:${item.anchorKind}:${item.anchorValue}`}>
                               <td>{item.hostName}</td>
+                              <td>
+                                <PlatformBadge platform={item.platform} />
+                              </td>
                               <td>
                                 <Anchor kind={item.anchorKind} value={item.anchorValue} />
                               </td>
@@ -670,6 +763,7 @@ export function SoftwarePage() {
                           <thead>
                             <tr>
                               <th>软件</th>
+                              <th>平台</th>
                               <th>版本分布</th>
                               <th className="table__num">机器数</th>
                               <th className="table__num">对外</th>
@@ -690,6 +784,9 @@ export function SoftwarePage() {
                                   {item.productId && item.productId !== item.key ? (
                                     <span className="muted"> {item.productId}</span>
                                   ) : null}
+                                </td>
+                                <td>
+                                  <PlatformBadges platforms={item.platforms} />
                                 </td>
                                 <td>
                                   {item.versions.length === 0 ? (
@@ -843,6 +940,7 @@ export function SoftwarePage() {
                         <thead>
                           <tr>
                             <th>主机</th>
+                            <th>平台</th>
                             <th>路径</th>
                             <th>版本</th>
                             <th>包</th>
@@ -855,6 +953,9 @@ export function SoftwarePage() {
                           {selectedLibraryHosts.hosts.map((item) => (
                             <tr key={`${item.hostId}:${item.libraryId}`}>
                               <td>{item.hostName}</td>
+                              <td>
+                                <PlatformBadge platform={item.platform} />
+                              </td>
                               <td>
                                 <Mono>{item.realPath || item.path}</Mono>
                               </td>
@@ -971,13 +1072,14 @@ export function SoftwarePage() {
                           <thead>
                             <tr>
                               <th>动态库</th>
-                            <th>分类</th>
-                            <th>版本分布</th>
-                            <th className="table__num">机器数</th>
-                            <th className="table__num">已加载</th>
-                            <th>最近观测</th>
-                            <th />
-                          </tr>
+                              <th>平台</th>
+                              <th>分类</th>
+                              <th>版本分布</th>
+                              <th className="table__num">机器数</th>
+                              <th className="table__num">已加载</th>
+                              <th>最近观测</th>
+                              <th />
+                            </tr>
                         </thead>
                         <tbody>
                           {libraries.libraries.map((item) => {
@@ -996,6 +1098,9 @@ export function SoftwarePage() {
                                   {item.packageName && item.packageName !== item.name ? (
                                     <span className="muted"> {item.packageName}</span>
                                   ) : null}
+                                </td>
+                                <td>
+                                  <PlatformBadges platforms={item.platforms} />
                                 </td>
                                 <td>
                                   {categories.length === 0 ? (

@@ -2599,6 +2599,21 @@ a:focus-visible {
   font-weight: 600;
 }
 
+/* 软件资产「分平台呈现」：平台筛选 chip 可点（button.chip），选中态跟 tabs 一致。 */
+button.chip {
+  cursor: pointer;
+}
+
+button.chip:hover {
+  color: var(--text-2);
+}
+
+.chip--active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
 /* 指标目录：按名字前缀折叠，`system_*` 默认收起，`agent_*` 默认展开。 */
 .catalog {
   display: flex;

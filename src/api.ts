@@ -1868,6 +1868,12 @@ export interface AtlasHostItem {
   id: string
   hostName: string
   machineId: string | null
+  /** 系统产品名（`Ubuntu` / `macOS`）；老快照没有就是 null。 */
+  osName?: string | null
+  osVersion?: string | null
+  arch?: string | null
+  /** 平台（`linux` / `macos` / `windows`）；服务端按 `os.type` 归一，老快照为 null。 */
+  platform?: string | null
   cloudInstanceId: string | null
   cloudAccount: string | null
   observationState: string
@@ -1966,6 +1972,8 @@ export interface SoftwareGroupItem {
   productId: string | null
   hostCount: number
   exposedHostCount: number
+  /** 这些主机分布在哪些平台（`linux` / `macos` / `windows`，按字母序）。 */
+  platforms: string[]
   versions: SoftwareVersionCount[]
   lastSeenAt: string
 }
@@ -1984,11 +1992,13 @@ export interface SoftwareGroupPage {
 export async function getSoftwareGroups(params?: {
   q?: string
   exposed?: boolean
+  platform?: string
 }): Promise<SoftwareGroupPage> {
   const query = new URLSearchParams()
   query.set('limit', '500')
   if (params?.q) query.set('q', params.q)
   if (params?.exposed) query.set('exposed', 'true')
+  if (params?.platform) query.set('platform', params.platform)
   const body = await request<AtlasEnvelope<SoftwareGroupPage>>(
     `/api/atlas/software?${query.toString()}`,
   )
@@ -1998,6 +2008,8 @@ export async function getSoftwareGroups(params?: {
 export interface SoftwareHostItem {
   hostId: string
   hostName: string
+  /** 这台主机的平台（`linux` / `macos` / `windows`）；老快照为 null。 */
+  platform: string | null
   anchorKind: string
   anchorValue: string
   version: string | null
@@ -2016,9 +2028,16 @@ export interface SoftwareHostPage {
 }
 
 /** 某个软件出现在哪些机器上。 */
-export async function getSoftwareHosts(key: string): Promise<SoftwareHostPage> {
+export async function getSoftwareHosts(
+  key: string,
+  platform?: string,
+): Promise<SoftwareHostPage> {
+  const query = new URLSearchParams()
+  query.set('key', key)
+  query.set('limit', '500')
+  if (platform) query.set('platform', platform)
   const body = await request<AtlasEnvelope<SoftwareHostPage>>(
-    `/api/atlas/software/hosts?key=${encodeURIComponent(key)}&limit=500`,
+    `/api/atlas/software/hosts?${query.toString()}`,
   )
   return unwrapAtlas(body)
 }
@@ -2042,6 +2061,8 @@ export interface LibraryGroupItem {
   categories: string[]
   hostCount: number
   loadedHostCount: number
+  /** 这些主机分布在哪些平台（`linux` / `macos` / `windows`，按字母序）。 */
+  platforms: string[]
   versions: LibraryVersionCount[]
   lastSeenAt: string
 }
@@ -2059,12 +2080,14 @@ export async function getLibraries(params?: {
   q?: string
   category?: string
   loaded?: LibraryLoadedFilter
+  platform?: string
 }): Promise<LibraryGroupPage> {
   const query = new URLSearchParams()
   query.set('limit', '500')
   if (params?.q) query.set('q', params.q)
   if (params?.category) query.set('category', params.category)
   if (params?.loaded) query.set('loaded', params.loaded)
+  if (params?.platform) query.set('platform', params.platform)
   const body = await request<AtlasEnvelope<LibraryGroupPage>>(
     `/api/atlas/libraries?${query.toString()}`,
   )
@@ -2074,6 +2097,8 @@ export async function getLibraries(params?: {
 export interface LibraryHostItem {
   hostId: string
   hostName: string
+  /** 这台主机的平台（`linux` / `macos` / `windows`）；老快照为 null。 */
+  platform: string | null
   libraryId: string
   name: string
   path: string
@@ -2097,9 +2122,16 @@ export interface LibraryHostPage {
 }
 
 /** 某个动态库出现在哪些机器上。 */
-export async function getLibraryHosts(key: string): Promise<LibraryHostPage> {
+export async function getLibraryHosts(
+  key: string,
+  platform?: string,
+): Promise<LibraryHostPage> {
+  const query = new URLSearchParams()
+  query.set('key', key)
+  query.set('limit', '500')
+  if (platform) query.set('platform', platform)
   const body = await request<AtlasEnvelope<LibraryHostPage>>(
-    `/api/atlas/libraries/hosts?key=${encodeURIComponent(key)}&limit=500`,
+    `/api/atlas/libraries/hosts?${query.toString()}`,
   )
   return unwrapAtlas(body)
 }
