@@ -1,7 +1,7 @@
 {
   "name": "wist-field-web",
   "private": true,
-  "version": "0.22.2",
+  "version": "0.22.3",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -13,7 +13,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@dayu-sec/wist-atlas-graph": "https://github.com/dayu-sec/wist-atlas-graph/releases/download/v0.13.0/dayu-sec-wist-atlas-graph-0.13.0.tgz",
+    "@dayu-sec/wist-atlas-graph": "https://github.com/dayu-sec/wist-atlas-graph/releases/download/v0.13.1/dayu-sec-wist-atlas-graph-0.13.1.tgz",
     "react": "^19.2.5",
     "react-dom": "^19.2.5"
   },
