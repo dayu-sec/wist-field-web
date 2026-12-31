@@ -60,12 +60,15 @@ import {
   Badge,
   Block,
   Card,
+  CopyToast,
   Empty,
   ErrorBanner,
   Mono,
   PageShell,
   type BadgeTone,
 } from '../components/ui'
+import { useCopyFeedback } from '../copy'
+import { buildNetworkExportData, pageDataExportJson } from '../pageExport'
 
 const REFRESH_MS = 60_000
 
@@ -640,6 +643,33 @@ export function NetworkPage({
   // 闲置是「只有云侧明确说未绑定」的那批；状态未知的留在公网 IP 里，不在这里报账。
   const idleIps = (ips ?? []).filter(isIdle)
 
+  // 「复制数据 JSON」：把当前页面已加载的网络资产数据（列表 / 图 / 当前 tab 与层）
+  // 复制给 AI 分析，不重新拉接口、不裁剪字段。
+  const { state: copyState, label: copyLabel, copy: copyPage } = useCopyFeedback()
+  const hasPageData = domains !== null || ips !== null || hosts !== null
+  const copyPageData = () => {
+    const data = buildNetworkExportData({
+      section: active,
+      layer,
+      domains,
+      ips,
+      hosts,
+      networkInterfaces,
+      vpcPeerings,
+      cloudNetworks,
+      securityGroups,
+      natGateways,
+      networkAcls,
+      publicAddresses,
+      interconnectTopology,
+      graphDomain,
+      graphAll,
+      graph,
+      v2Topology,
+    })
+    copyPage(pageDataExportJson('network', data, new Date().toISOString()), '网络资产')
+  }
+
   // 全视角的取数范围：下拉里的说明与请求都用这一份。
   const allTargets = useMemo(() => allViewDomains(domains ?? []), [domains])
 
@@ -793,17 +823,32 @@ export function NetworkPage({
         </>
       }
       actions={
-        <button
-          type="button"
-          className="button button--ghost button--sm"
-          onClick={() => {
-            void load()
-            refreshGraph()
-          }}
-          disabled={loading}
-        >
-          {loading ? '同步中…' : '刷新'}
-        </button>
+        <>
+          <button
+            type="button"
+            className="button button--ghost button--sm"
+            onClick={copyPageData}
+            disabled={!hasPageData}
+            title={
+              hasPageData
+                ? '复制当前页面已加载的网络资产数据 JSON，便于 AI 分析'
+                : '数据加载完成后可复制 JSON'
+            }
+          >
+            {copyState === 'ok' ? '已复制 JSON' : '复制数据 JSON'}
+          </button>
+          <button
+            type="button"
+            className="button button--ghost button--sm"
+            onClick={() => {
+              void load()
+              refreshGraph()
+            }}
+            disabled={loading}
+          >
+            {loading ? '同步中…' : '刷新'}
+          </button>
+        </>
       }
     >
       {error ? <ErrorBanner>{error}</ErrorBanner> : null}
@@ -1204,11 +1249,11 @@ export function NetworkPage({
           </div>
         </div>
       </Block>
+      <CopyToast state={copyState} label={copyLabel} />
     </PageShell>
   )
 }
 
-/** 一个 VPC 一行：地址规划看的就是这一格 —— 一段 CIDR、多少个容器层子网、多少台机。 */
 function DomainRow({
   domain,
   graphActive,

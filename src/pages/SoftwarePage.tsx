@@ -31,6 +31,7 @@ import {
   Badge,
   Block,
   Card,
+  CopyToast,
   Empty,
   ErrorBanner,
   InfoBanner,
@@ -38,6 +39,8 @@ import {
   PageShell,
   type BadgeTone,
 } from '../components/ui'
+import { useCopyFeedback } from '../copy'
+import { buildSoftwareExportData, pageDataExportJson } from '../pageExport'
 
 const REFRESH_MS = 60_000
 
@@ -190,6 +193,31 @@ export function SoftwarePage() {
     () => buildLibraryCloud(libraries?.libraries ?? []),
     [libraries],
   )
+
+  // 「复制数据 JSON」：把当前视图已加载的软件资产数据（含筛选条件与选中详情）
+  // 复制给 AI 分析，不重新拉接口、不裁剪字段。
+  const { state: copyState, label: copyLabel, copy: copyPage } = useCopyFeedback()
+  const hasPageData =
+    hosts !== null || hostSoftware !== null || groups !== null || libraries !== null
+  const copyPageData = () => {
+    const data = buildSoftwareExportData({
+      mode,
+      hostId,
+      selectedKey,
+      selectedLibraryKey,
+      query,
+      exposedOnly,
+      loadedOnly,
+      platform,
+      hosts,
+      hostSoftware,
+      groups,
+      selectedHosts,
+      libraries,
+      selectedLibraryHosts,
+    })
+    copyPage(pageDataExportJson('software', data, new Date().toISOString()), '软件资产')
+  }
 
   const loadHosts = useCallback(async () => {
     const value = await getAtlasHosts()
@@ -422,14 +450,29 @@ export function SoftwarePage() {
         </>
       }
       actions={
-        <button
-          type="button"
-          className="button button--ghost button--sm"
-          onClick={() => void refresh()}
-          disabled={loading}
-        >
-          {loading ? '同步中…' : '刷新'}
-        </button>
+        <>
+          <button
+            type="button"
+            className="button button--ghost button--sm"
+            onClick={copyPageData}
+            disabled={!hasPageData}
+            title={
+              hasPageData
+                ? '复制当前页面已加载的软件资产数据 JSON，便于 AI 分析'
+                : '数据加载完成后可复制 JSON'
+            }
+          >
+            {copyState === 'ok' ? '已复制 JSON' : '复制数据 JSON'}
+          </button>
+          <button
+            type="button"
+            className="button button--ghost button--sm"
+            onClick={() => void refresh()}
+            disabled={loading}
+          >
+            {loading ? '同步中…' : '刷新'}
+          </button>
+        </>
       }
     >
       {error ? <ErrorBanner>{error}</ErrorBanner> : null}
@@ -1181,6 +1224,7 @@ export function SoftwarePage() {
           )}
         </div>
       </Block>
+      <CopyToast state={copyState} label={copyLabel} />
     </PageShell>
   )
 }

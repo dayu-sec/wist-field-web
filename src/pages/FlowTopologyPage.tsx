@@ -14,8 +14,19 @@ import {
   type NetworkDomainItem,
 } from '../api'
 import { AtlasOverlayCanvas, HostFlowCanvas } from '../components/FlowTopologyCanvas'
-import { Badge, Block, Card, Empty, ErrorBanner, InfoBanner, PageShell } from '../components/ui'
+import {
+  Badge,
+  Block,
+  Card,
+  CopyToast,
+  Empty,
+  ErrorBanner,
+  InfoBanner,
+  PageShell,
+} from '../components/ui'
+import { useCopyFeedback } from '../copy'
 import { parseExclude } from '../flowFilters'
+import { buildFlowTopologyExportData, pageDataExportJson } from '../pageExport'
 import { planeEmptyHint, peerPlane } from '../flowPlanes'
 import {
   DEFAULT_TOPOLOGY_FILTERS,
@@ -640,6 +651,32 @@ export function FlowTopologyPage({
   const peersTop = useMemo(() => topPeers(result?.edges ?? [], 10), [result])
   const portsTop = useMemo(() => topPorts(result?.edges ?? [], 10), [result])
 
+  // 「复制数据 JSON」：把当前筛选条件、时间窗、聚合结果、当前视图派生的图、
+  // 排行与选中边明细一起复制给 AI 分析，不重新拉接口、不裁剪字段。
+  const { state: copyState, label: copyLabel, copy: copyPage } = useCopyFeedback()
+  const hasPageData = result !== null
+  const copyPageData = () => {
+    const data = buildFlowTopologyExportData({
+      filters: applied,
+      range,
+      result,
+      atlasDomains,
+      atlasGraphs,
+      hostGraph: result ? hostGraph : null,
+      overlay,
+      timeline,
+      peersTop,
+      portsTop,
+      selectedEdge: edgePanel
+        ? { label: edgePanel.label, rawEdges: edgePanel.rawEdges }
+        : null,
+      detailEdge,
+      detailRows,
+      peerLookup,
+    })
+    copyPage(pageDataExportJson('flow-topology', data, new Date().toISOString()), '流量拓扑')
+  }
+
   const patchDraft = (partial: Partial<TopologyFilters>) => {
     setDraft((previous) => ({ ...previous, ...partial }))
   }
@@ -683,7 +720,24 @@ export function FlowTopologyPage({
   const visibleTotal = result ? Math.max(0, result.total_edges - result.hidden_edges) : 0
 
   return (
-    <PageShell title="流量拓扑">
+    <PageShell
+      title="流量拓扑"
+      actions={
+        <button
+          type="button"
+          className="button button--ghost button--sm"
+          onClick={copyPageData}
+          disabled={!hasPageData}
+          title={
+            hasPageData
+              ? '复制当前页面已加载的流量拓扑数据 JSON，便于 AI 分析'
+              : '数据加载完成后可复制 JSON'
+          }
+        >
+          {copyState === 'ok' ? '已复制 JSON' : '复制数据 JSON'}
+        </button>
+      }
+    >
       <Block wide>
         <div className="stack">
           <Card title="筛选与口径">
@@ -1171,6 +1225,7 @@ export function FlowTopologyPage({
           ) : null}
         </div>
       </Block>
+      <CopyToast state={copyState} label={copyLabel} />
     </PageShell>
   )
 }
