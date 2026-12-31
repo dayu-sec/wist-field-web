@@ -6,6 +6,9 @@ import { getToken } from '../auth'
 import { withTenant } from '../tenant'
 import { useAppTheme } from '../theme'
 import { RetireHint } from '../components/RetireHint'
+import { CopyToast } from '../components/ui'
+import { useCopyFeedback } from '../copy'
+import { hostDataExportJson } from '../hostExport'
 
 /**
  * 资产拓扑：**组件化嵌画布**，不再 iframe 整个 atlas。
@@ -55,6 +58,17 @@ export function TopologyPage({
     autoSelectFirstHost: false,
   })
 
+  // 「复制数据 JSON」：把当前主机的完整数据（含拓扑/容器/暴露面事实）复制给 AI 分析。
+  const { state: copyState, label: copyLabel, copy } = useCopyFeedback()
+  const canCopyHostData = Boolean(view.hostTopology)
+  const copyHostData = () => {
+    if (!view.hostTopology) return
+    copy(
+      hostDataExportJson(view.hostTopology, new Date().toISOString()),
+      view.hostTopology.host.hostName,
+    )
+  }
+
   // 下钻到网段 / 服务视图时，这台选择器无处可去（它只能选主机）：置灰并说明怎么退。
   const lastLevel = view.path[view.path.length - 1]
   const hostPickerLocked = Boolean(lastLevel && lastLevel.kind !== 'host' && lastLevel.kind !== 'host-services')
@@ -102,6 +116,20 @@ export function TopologyPage({
         <button
           type="button"
           className="button button--ghost button--sm"
+          onClick={copyHostData}
+          disabled={!canCopyHostData}
+          title={
+            canCopyHostData
+              ? '复制这台主机的完整数据 JSON（主机信息、网络接口、进程/服务、容器、暴露面事实），便于 AI 分析'
+              : '先选中一台主机，再复制完整数据 JSON'
+          }
+        >
+          {copyState === 'ok' ? '已复制 JSON' : '复制数据 JSON'}
+        </button>
+
+        <button
+          type="button"
+          className="button button--ghost button--sm"
           onClick={() => view.refresh()}
           disabled={view.loading}
         >
@@ -114,6 +142,7 @@ export function TopologyPage({
       <div className="topology-stage">
         <TopologyCanvasView view={view} theme={theme} />
       </div>
+      <CopyToast state={copyState} label={copyLabel} />
     </div>
   )
 }
